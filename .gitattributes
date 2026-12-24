@@ -1,0 +1,4 @@
+# Other people's source, kept byte for byte (upstream.txt)
+/upstream/** -text -whitespace linguist-vendored
+# they change files with either kind of line ending
+/patches/*.patch -text -whitespace

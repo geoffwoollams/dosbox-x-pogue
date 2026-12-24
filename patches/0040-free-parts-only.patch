@@ -1,0 +1,333 @@
+Subject: without the DOS programs of others in drive Z, but DOS/32A
+
+DOSBox-X has DOS programs of others in its drive Z, as data in src/builtin/: FreeDOS's, 4DOS, CWSDPMI, ZIP, SHUTDOWN,
+EMSMAGIC and many more. They are left out, but for DOS/32A, which games need that come without their DOS extender: as it is
+made to take DOS/4GW's place, it is there under that name too. The commands and programs that are compiled with DOSBox-X are
+all there.
+Those it only has as finished DOS programs went with the others: DSXMENU, HEXMEM16, HEXMEM32, IPSMAKE, IPSPATCH, VGA, EGA, CGA
+and CLR.
+
+The Glide passthrough needs 3dfx's header, so glide.cpp only has what the rest of DOSBox-X calls, and GLIDE2X.OVL is left out.
+The built-in Voodoo card doesn't need it.
+
+--- a/contrib/windows/installer/drivez_readme.txt
++++ b/contrib/windows/installer/drivez_readme.txt
+@@ -4,8 +4,8 @@
+ 
+ You can also add your own programs or files to the Z drive by putting them in
+ the "drivez" subdirectory of the DOSBox-X program or configuration directory.
+-If any of them have the same file names as the built-in ones (e.g. EDIT.COM
+-and XCOPY.EXE in the "DOS" directory), they will replace the built-in ones.
++If any of them have the same file names as the built-in ones (e.g. DELTREE.EXE
++and SUBST.EXE in the "DOS" directory), they will replace the built-in ones.
+ 
+ You may also hide or remove built-in files on the Z drive with config option
+ "drive z hide files" in [dos] section of the DOSBox-X configuration; the Z:
+--- a/src/builtin/Makefile.am
++++ b/src/builtin/Makefile.am
+@@ -2,51 +2,8 @@
+ 
+ noinst_LIBRARIES = libbuiltin.a
+ libbuiltin_a_SOURCES = \
+-	dsxmenu_exe_pc98.cpp \
+-	dsxmenu_exe_pc.cpp \
+-	cwsdpmi_exe_pc98.cpp \
+-	cwsdpmi_exe.cpp	\
+ 	dos32a_exe.cpp \
+-	dos4gw_exe.cpp \
+-	hexmem16_exe.cpp \
+-	hexmem32_exe.cpp \
+-	debug_exe.cpp \
+-	replace_exe.cpp \
+-	sort_exe.cpp \
+-	move_exe.cpp \
+-	mem_com.cpp \
+-	find_exe.cpp \
+-	dosidle_exe.cpp \
+-	lastdriv_com.cpp \
+-	fc_exe.cpp \
+-	fcbs_com.cpp \
+-	files_com.cpp \
+-	print_com.cpp \
+-	xcopy_exe.cpp \
+-	append_exe.cpp \
+-	edit_com.cpp \
+-	diskcopy_exe.cpp \
+-	device_com.cpp \
+-	buffers_com.cpp \
+-	defrag_exe.cpp \
+-	fdisk_exe.cpp \
+-	format_exe.cpp \
+-	chkdsk_exe.cpp \
+-	ne2000bin.cpp \
+-	ipspatch.cpp \
+-	textutil.cpp \
+-	emsmagic.cpp \
+-	shutdown.cpp \
+-	ipsmake.cpp \
+-	glide2x.cpp \
+-	mpxplay.cpp \
+-	sys_com.cpp \
+ 	28_com.cpp \
+ 	50_com.cpp \
+-	25_com.cpp \
+-	cdplay.cpp \
+-	dosmid.cpp \
+-	eval.cpp \
+-	4dos.cpp \
+-	zip.cpp
++	25_com.cpp
+ 
+--- a/src/dos/dos_programs.cpp
++++ b/src/dos/dos_programs.cpp
+@@ -10205,7 +10205,6 @@
+ 
+ void Add_VFiles(bool usecp) {
+ #if !defined(OSFREE)
+-	VFILE_Register("PATCHING", nullptr, 0, "/");
+ 	VFILE_Register("TEXTUTIL", nullptr, 0, "/");
+ #endif
+ 	VFILE_Register("SYSTEM", nullptr, 0, "/");
+@@ -10215,9 +10214,6 @@
+ 	VFILE_Register("CPI", nullptr, 0, "/");
+ #endif
+ 	VFILE_Register("BIN", nullptr, 0, "/");
+-#if !defined(OSFREE)
+-	VFILE_Register("4DOS", nullptr, 0, "/");
+-#endif
+ 
+ #if !defined(OSFREE)
+ 	std::string dirname="drivez";
+@@ -10329,32 +10325,12 @@
+ #endif
+ 
+ #if !defined(OSFREE)
+-	VFILE_RegisterBuiltinFileBlob(bfb_EDLIN_EXE, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_DEBUG_EXE, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_MOVE_EXE, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_FIND_EXE, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_FCBS_COM, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_FILES_COM, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_LASTDRIV_COM, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_REPLACE_EXE, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_SORT_EXE, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_XCOPY_EXE, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_APPEND_EXE, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_DEVICE_COM, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_BUFFERS_COM, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_CHKDSK_EXE, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_COMP_COM, "/DOS/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_FC_EXE, "/DOS/");
+ # if C_IPX
+ 	if (addipx) PROGRAMS_MakeFile("IPXNET.COM",IPXNET_ProgramStart,"/SYSTEM/");
+ # endif
+-	if (addovl) VFILE_RegisterBuiltinFileBlob(bfb_GLIDE2X_OVL, "/SYSTEM/");
+ #endif
+ 
+ 	if (addne2k) {
+-#if !defined(OSFREE)
+-		VFILE_RegisterBuiltinFileBlob(bfb_NE2000_COM, "/SYSTEM/");
+-#endif
+ #if defined(C_SDL_NET) || defined(C_SDL2_NET)
+ 		PROGRAMS_MakeFile("ETHNET.COM",ETHNET_ProgramStart,"/SYSTEM/");
+ #endif
+@@ -10363,52 +10339,14 @@
+ 	/* These are IBM PC/XT/AT ONLY. They will not work in PC-98 mode. */
+ 	if (!IS_PC98_ARCH) {
+ #if !defined(OSFREE)
+-		VFILE_RegisterBuiltinFileBlob(bfb_SYS_COM, "/DOS/"); /* may rely on INT 13h or IBM PC specific functions and layout */
+-		VFILE_RegisterBuiltinFileBlob(bfb_FORMAT_EXE, "/DOS/"); /* does not work in PC-98 mode */
+-		VFILE_RegisterBuiltinFileBlob(bfb_DEFRAG_EXE, "/DOS/"); /* relies on IBM PC CGA/EGA/VGA alphanumeric display memory */
+-		VFILE_RegisterBuiltinFileBlob(bfb_FDISK_EXE, "/BIN/"); /* relies on IBM PC INT 13h */
+-		VFILE_RegisterBuiltinFileBlob(bfb_HEXMEM16_EXE, "/DEBUG/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_HEXMEM32_EXE, "/DEBUG/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_DOSIDLE_EXE, "/BIN/");
+ 		VFILE_RegisterBuiltinFileBlob(bfb_DOS32A_EXE, "/BIN/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_DOS4GW_EXE, "/BIN/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_CDPLAY_EXE, "/BIN/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_CDPLAY_TXT, "/BIN/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_CDPLAY_ZIP, "/BIN/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_DOSMID_EXE, "/BIN/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_MPXPLAY_EXE, "/BIN/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_ZIP_EXE, "/BIN/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_UNZIP_EXE, "/BIN/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_EMSMAGIC_COM, "/BIN/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_DISKCOPY_EXE, "/DOS/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_CWSDPMI_EXE, "/BIN/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_PRINT_COM, "/DOS/");
+-
+-		/* It appears the latest EDIT.COM requires a 386, and it does not bother
+-		 * to detect if the CPU is a 386. If you run this program for 286 and lower
+-		 * you get a crash. */
+-		if (CPU_ArchitectureType >= CPU_ARCHTYPE_386)
+-			VFILE_RegisterBuiltinFileBlob(bfb_EDIT_COM, "/DOS/");
+-
+-		VFILE_RegisterBuiltinFileBlob(bfb_LICENSE_TXT, "/4DOS/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_EXAMPLES_BTM, "/4DOS/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_BATCOMP_EXE, "/4DOS/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_OPTION_EXE, "/4DOS/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_4HELP_EXE, "/4DOS/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_4DOS_HLP, "/4DOS/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_4DOS_COM, "/4DOS/");
++		/* DOS/32A stands in for DOS/4GW, for games that come without it */
++		static const struct BuiltinFileBlob dos4gw = { "DOS4GW.EXE", bfb_DOS32A_EXE.data, bfb_DOS32A_EXE.length };
++		VFILE_RegisterBuiltinFileBlob(dos4gw, "/BIN/");
+ #endif
+ 	}
+ #if !defined(OSFREE)
+-	if (prepared) VFILE_Register("4DOS.INI",(uint8_t *)i4dos_data,(uint32_t)strlen(i4dos_data), "/4DOS/");
+-#endif
+-
+-#if !defined(OSFREE)
+ 	if (IS_VGA_ARCH) {
+-		VFILE_RegisterBuiltinFileBlob(bfb_VGA_COM, "/TEXTUTIL/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_EGA_COM, "/TEXTUTIL/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_CLR_COM, "/TEXTUTIL/");
+-		VFILE_RegisterBuiltinFileBlob(bfb_CGA_COM, "/TEXTUTIL/");
+ 		VFILE_RegisterBuiltinFileBlob(bfb_50_COM, "/TEXTUTIL/");
+ 		VFILE_RegisterBuiltinFileBlob(bfb_28_COM, "/TEXTUTIL/");
+ 	} else if (IS_EGA_ARCH)
+@@ -10425,32 +10363,6 @@
+ #endif
+ 
+ #if !defined(OSFREE)
+-	/* MEM.COM is not compatible with PC-98 and/or 8086 emulation */
+-	if(!IS_PC98_ARCH && CPU_ArchitectureType >= CPU_ARCHTYPE_80186)
+-		VFILE_RegisterBuiltinFileBlob(bfb_MEM_EXE, "/DOS/");
+-	else if(IS_PC98_ARCH || CPU_ArchitectureType < CPU_ARCHTYPE_80186)
+-		VFILE_RegisterBuiltinFileBlob(bfb_MEM_EXE_PC98, "/DOS/");
+-#endif
+-
+-	/* DSXMENU.EXE */
+-	if(IS_PC98_ARCH) {
+-		VFILE_RegisterBuiltinFileBlob(bfb_DSXMENU_EXE_PC98, "/BIN/");
+-#if !defined(OSFREE)
+-		VFILE_RegisterBuiltinFileBlob(bfb_CWSDPMI_PC98_EXE, "/BIN/");
+-#endif
+-	}
+-	else {
+-		VFILE_RegisterBuiltinFileBlob(bfb_DSXMENU_EXE_PC, "/BIN/");
+-#if !defined(OSFREE)
+-		VFILE_RegisterBuiltinFileBlob(bfb_SHUTDOWN_COM, "/BIN/");
+-#endif
+-	}
+-
+-#if !defined(OSFREE)
+-	VFILE_RegisterBuiltinFileBlob(bfb_EVAL_EXE, "/BIN/");
+-	if(!IS_PC98_ARCH)
+-		VFILE_RegisterBuiltinFileBlob(bfb_EVAL_HLP, "/BIN/");
+-
+ 	VFILE_RegisterBuiltinFileBlob(bfb_EGA18_CPI, "/CPI/");
+ 	VFILE_RegisterBuiltinFileBlob(bfb_EGA17_CPX, "/CPI/");
+ 	VFILE_RegisterBuiltinFileBlob(bfb_EGA16_CPX, "/CPI/");
+@@ -10469,9 +10381,6 @@
+ 	VFILE_RegisterBuiltinFileBlob(bfb_EGA3_CPX, "/CPI/");
+ 	VFILE_RegisterBuiltinFileBlob(bfb_EGA2_CPX, "/CPI/");
+ 	VFILE_RegisterBuiltinFileBlob(bfb_EGA_CPX, "/CPI/");
+-
+-	VFILE_RegisterBuiltinFileBlob(bfb_IPSMAKE_EXE, "/PATCHING/");
+-	VFILE_RegisterBuiltinFileBlob(bfb_IPSPATCH_EXE, "/PATCHING/");
+ #endif
+ }
+ 
+--- a/src/gui/menu_callback.cpp
++++ b/src/gui/menu_callback.cpp
+@@ -2060,8 +2060,7 @@
+     addovl=false;
+     GLIDE_ShutDown(section);
+     GLIDE_PowerOn(section);
+-    if (addovl) VFILE_RegisterBuiltinFileBlob(bfb_GLIDE2X_OVL, "/SYSTEM/");
+-    else {
++    if (!addovl) {
+         VFILE_Remove("GLIDE2X.OVL","SYSTEM");
+         if (!glideon) systemmessagebox("Warning", MSG_Get("MENU_GLIDE_ERROR"), "ok","warning", 1);
+     }
+--- a/src/hardware/glide.cpp
++++ b/src/hardware/glide.cpp
+@@ -0,0 +1,54 @@
++/*
++ *  Copyright (C) 2002-2021  The DOSBox Team
++ *  Copyright (C) 2026 Geoff Woollams
++ *
++ *  This program is free software; you can redistribute it and/or modify
++ *  it under the terms of the GNU General Public License as published by
++ *  the Free Software Foundation; either version 3 of the License, or
++ *  (at your option) any later version.
++ *
++ *  This program is distributed in the hope that it will be useful,
++ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *  GNU General Public License for more details.
++ *
++ *  You should have received a copy of the GNU General Public License along
++ *  with this program; if not, see <https://www.gnu.org/licenses/>.
++ */
++
++/* What the rest of DOSBox-X calls of the Glide passthrough, which this build doesn't have: it is always off.
++ * The built-in Voodoo card (voodoo.cpp) is another thing and works as ever. */
++
++#include "dosbox.h"
++#include "control.h"
++#include "logging.h"
++#include "paging.h"
++#include "setup.h"
++#include "glidedef.h"
++
++GLIDE_Block glide;
++bool addovl = false;
++
++void GLIDE_ShutDown(Section* sec) {
++	(void)sec;
++}
++
++void GLIDE_PowerOn(Section* sec) {
++	Section_prop *section = static_cast<Section_prop *>(sec);
++	if (section && section->Get_bool("glide"))
++		LOG_MSG("Glide passthrough isn't in this build of DOSBox-X");
++}
++
++void GLIDE_Init() {
++	GLIDE_PowerOn(control->GetSection("voodoo"));
++}
++
++void GLIDE_ResetScreen(bool update) {
++	(void)update;
++}
++
++void GLIDE_DisableScreen(void) {
++}
++
++void grGlideShutdown(void) {
++}
+--- a/src/shell/shell.cpp
++++ b/src/shell/shell.cpp
+@@ -1382,9 +1382,6 @@
+ 				}
+ 			}
+ 		}
+-		internal_program = true;
+-		VFILE_Register("4DOS.INI",(uint8_t *)i4dos_data,(uint32_t)strlen(i4dos_data), "/4DOS/");
+-		internal_program = false;
+ 		//unsigned int cp=dos.loaded_codepage;
+ 		//if (!dos.loaded_codepage) InitCodePage();
+ 		//initcodepagefont();
+--- a/include/builtin.h
++++ b/include/builtin.h
+@@ -1,17 +1,5 @@
+ 
+ #include "dos_inc.h"
+-#include "../src/builtin/zip.h"
+-#include "../src/builtin/eval.h"
+-#include "../src/builtin/cdplay.h"
+-#include "../src/builtin/dosmid.h"
+-#include "../src/builtin/mpxplay.h"
+-#include "../src/builtin/ne2000bin.h"
+-#include "../src/builtin/glide2x.h"
+-#include "../src/builtin/emsmagic.h"
+-#include "../src/builtin/shutdown.h"
+-#include "../src/builtin/textutil.h"
+-#include "../src/builtin/4DOS_img.h"
+-#include "../src/builtin/patchutil.h"
+ 
+ extern char i4dos_data[CONFIG_SIZE];
+ extern char config_data[CONFIG_SIZE];

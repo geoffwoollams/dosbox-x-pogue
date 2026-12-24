@@ -1,0 +1,43 @@
+Subject: sdl2 x11: take the keyboard focus the parent already has
+
+winevdm's window is shown, and focused, before DOSBox-X starts and SDL selects its focus events (patch 0001), so no
+FocusIn ever comes and SDL's window has no keyboard focus. The keyboard works all the same, its events being forwarded,
+but SDL only grabs the pointer, or warps it back to the middle (relative mouse mode with raw_mouse_input=false), for
+a window that has the focus: DOSBox-X believed it held the mouse while the host's pointer roamed freely and stopped at
+the screen's edges. A booted Windows' pointer drifted from it and stopped short of its screen's edges, and winevdm,
+never told "mouse 1", slid its title bar down. The parent's focus is looked for as the rect file is read.
+
+diff --git a/vs/sdl2/src/video/x11/SDL_x11window.c b/vs/sdl2/src/video/x11/SDL_x11window.c
+--- a/vs/sdl2/src/video/x11/SDL_x11window.c
++++ b/vs/sdl2/src/video/x11/SDL_x11window.c
+@@ -570,11 +570,30 @@
+     }
+ }
+ 
++/* The parent has the X focus before its events are selected (its window is up before the program starts), so no FocusIn
++ * comes: without the keyboard focus SDL neither grabs nor holds the mouse, though the program has locked it, and the
++ * pointer runs on to the screen's edges. Only gains are looked for here: FocusOut arrives as usual. */
++static void PogueEmbedCheckFocus(_THIS)
++{
++    SDL_VideoData *videodata = (SDL_VideoData *)_this->driverdata;
++    Window focus = None;
++    int revert = 0;
++
++    if (SDL_GetKeyboardFocus() == pogue_embed_window || (pogue_embed_window->flags & SDL_WINDOW_HIDDEN)) {
++        return;
++    }
++    X11_XGetInputFocus(videodata->display, &focus, &revert);
++    if (focus == pogue_embed_parent) {
++        SDL_SetKeyboardFocus(pogue_embed_window);
++    }
++}
++
+ /* the rect file is read again every 100 ms, as well as when the parent changes size */
+ void X11_PogueEmbedPoll(_THIS)
+ {
+     if (pogue_embed_window && SDL_TICKS_PASSED(SDL_GetTicks(), pogue_embed_polled + 100)) {
+         X11_PogueEmbedSync(_this, SDL_FALSE);
++        PogueEmbedCheckFocus(_this);
+     }
+ }
+ 

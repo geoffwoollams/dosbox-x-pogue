@@ -1,0 +1,47 @@
+Subject: keyboard: the PS/2 mouse keeps the movement short of a whole count
+
+Each movement is scaled down (by 4 at the usual resolution) into a PS/2 packet's counts, and the accumulator was then
+cleared, remainder and all: a movement of under 4 pixels, which is what moving the mouse slowly gives, was lost, so a
+booted Windows' pointer stuttered or didn't move. The remainder now stays for the next packet.
+
+diff --git a/src/hardware/keyboard.cpp b/src/hardware/keyboard.cpp
+--- a/src/hardware/keyboard.cpp
++++ b/src/hardware/keyboard.cpp
+@@ -211,14 +211,18 @@
+     if (keyb.ps2mouse.reporting && keyb.ps2mouse.mode == MM_STREAM) {
+         if ((keyb.used+4) < KEYBUFSIZE) {
+             int x2,y2;
++            /* FIXME: the 16, or else the cursor is WAY too sensitive in Windows 3.1 */
++            const float scale = (float)(1 << keyb.ps2mouse.resolution) / 16;
+ 
+-            x2 = (int)(keyb.ps2mouse.acx * (1 << keyb.ps2mouse.resolution));
+-            x2 /= 16; /* FIXME: Or else the cursor is WAY too sensitive in Windows 3.1 */
++            /* wine-pogue: the movement short of a whole count stays for the next packet: dropped, slow movement (a few
++               pixels at a time) never moved the guest's pointer at all */
++            x2 = (int)(keyb.ps2mouse.acx * scale);
++            y2 = (int)(keyb.ps2mouse.acy * scale);
++            keyb.ps2mouse.acx -= x2 / scale;
++            keyb.ps2mouse.acy -= y2 / scale;
++            y2 = -y2;
+             if (x2 < -256) x2 = -256;
+             else if (x2 > 255) x2 = 255;
+-
+-            y2 = -((int)(keyb.ps2mouse.acy * (1 << keyb.ps2mouse.resolution)));
+-            y2 /= 16; /* FIXME: Or else the cursor is WAY too sensitive in Windows 3.1 */
+             if (y2 < -256) y2 = -256;
+             else if (y2 > 255) y2 = 255;
+ 
+@@ -240,9 +244,10 @@
+                 KEYBOARD_AddBuffer(AUX|(scrollwheel&0xFF));
+             }
+         }
+-
+-        keyb.ps2mouse.acx = 0;
+-        keyb.ps2mouse.acy = 0;
++        else {
++            keyb.ps2mouse.acx = 0;
++            keyb.ps2mouse.acy = 0;
++        }
+     }
+ }
+ 

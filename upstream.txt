@@ -1,0 +1,133 @@
+# Whose source is in upstream/, which is built from as it is, with patches/ over a copy of dosbox-x's: a name, where from, and
+# the commit. Under each is what was left out of it, in .gitignore's way of writing: what isn't built, and what isn't free.
+# .git* is left out of all of them, as those files would steer this repository's git.
+# scripts/update-source.sh writes the folder from this file, and the commits here.
+dosbox-x https://github.com/joncampbell123/dosbox-x.git 9a9f97e98453ffc8fa5f270ad6a30b57c6f0a4fc
+    # notes, tests, reference documents, ROMs, pictures, and what builds it for other systems
+    /*
+    !/AUTHORS
+    !/COPYING
+    !/CREDITS.md
+    !/README.md
+    !/THANKS
+    !/Makefile.am
+    !/acinclude.m4
+    !/autogen.sh
+    !/configure.ac
+    !/make-rpm.sh.in
+    !/include/
+    !/src/
+    !/contrib/
+    # fonts, translations and installers: only the shaders, drive Z's readme and what configure fills in are used
+    /contrib/*
+    !/contrib/glshaders/
+    !/contrib/linux/
+    /contrib/linux/*
+    !/contrib/linux/*.in
+    !/contrib/macos/
+    /contrib/macos/*
+    !/contrib/macos/*.in
+    !/contrib/windows/
+    /contrib/windows/*
+    !/contrib/windows/installer/
+    /contrib/windows/installer/*
+    !/contrib/windows/installer/drivez_readme.txt
+    # libraries: only its own SDL2, SDL_net and minizip, and SDL 1's CD audio, are used
+    !/vs/
+    /vs/*
+    !/vs/config_package.h
+    !/vs/sdl/
+    /vs/sdl/*
+    !/vs/sdl/COPYING
+    !/vs/sdl/src/
+    /vs/sdl/src/*
+    !/vs/sdl/src/cdrom/
+    /vs/sdl/src/cdrom/*
+    !/vs/sdl/src/cdrom/*.c
+    !/vs/sdl/src/cdrom/*.h
+    !/vs/sdl/src/cdrom/linux/
+    !/vs/sdl2/
+    !/vs/sdlnet/
+    !/vs/zlib/
+    /vs/zlib/*
+    !/vs/zlib/LICENSE
+    !/vs/zlib/README
+    !/vs/zlib/*.h
+    !/vs/zlib/contrib/
+    /vs/zlib/contrib/*
+    !/vs/zlib/contrib/minizip/
+    /vs/sdl2/VisualC/
+    /vs/sdl2/VisualC-WinRT/
+    /vs/sdl2/Xcode/
+    /vs/sdl2/Xcode-iOS/
+    /vs/sdl2/android-project/
+    /vs/sdl2/android-project-ant/
+    /vs/sdl2/docs/
+    /vs/sdl2/test/
+    /vs/sdl2/visualtest/
+    /vs/sdlnet/MPWmake.sea.bin
+    /vs/sdlnet/Watcom-OS2.zip
+    /vs/sdlnet/VisualC/
+    /vs/sdlnet/Xcode/
+    /vs/sdlnet/Xcode-iOS/
+    /src/libs/zmbv/unused-source-files.zip
+    # a font for text output, which isn't built
+    /include/DOSBoxTTF.h
+    # DOS programs of others, as data. DOS32A.EXE and a few bytes that set a text mode are what stays. patches/ builds without them
+    /src/builtin/*
+    !/src/builtin/Makefile.am
+    !/src/builtin/25_com.cpp
+    !/src/builtin/28_com.cpp
+    !/src/builtin/50_com.cpp
+    !/src/builtin/dos32a_exe.cpp
+    # Glide passthrough, which needs a header of 3dfx's that isn't free. The built-in Voodoo card is there
+    /include/glide.h
+    /include/sdk2_glide.h
+    /src/hardware/glide.cpp
+    # Japanese fonts without a licence. patches/ has the file with a free one
+    /include/jfont.h
+    # the IBM Music Feature card, which needs tables of IBM's
+    /src/hardware/imfc.cpp
+    /src/hardware/imfc_rom.c
+    # shaders without a licence, and the table of all of them
+    /contrib/glshaders/ScanLine.glsl
+    /contrib/glshaders/crt-nes-mini.glsl
+    /contrib/glshaders/fakelottes.glsl
+    /contrib/glshaders/fakelottes.tweaked.glsl
+    /contrib/glshaders/pixel_perfect.glsl
+    /contrib/glshaders/pixel_perfect-scanlines.glsl
+    /contrib/glshaders/yee64.glsl
+    /contrib/glshaders/yeetron.glsl
+    /contrib/glshaders/glshaders.txt
+# The MIDI synthesizer (2.6.4)
+fluidsynth https://github.com/FluidSynth/fluidsynth.git 38a823746e55b19aa703efaecd5933e214bc2d6f
+    # soundfonts that may not be changed
+    /sf2/
+    # not built
+    /contrib/
+    /doc/*
+    !/doc/CMakeLists.txt
+    !/doc/examples/
+    !/doc/fluidsynth.1
+    /test/manual/
+# What FluidSynth makes its tables with
+fluidsynth/gcem https://github.com/kthohr/gcem.git 012ae73c6d0a2cb09ffe86475f5c6fba3926e200
+    /binder/
+    /notebooks/
+    /docs/
+    /tests/
+# Its sounds: General MIDI (2.0.3)
+generaluser-gs https://github.com/mrbumpy409/GeneralUser-GS.git 684543d5e5efaef08d02be50dcda8d552478fa60
+    /*
+    !/GeneralUser-GS.sf2
+    !/documentation/
+    /documentation/*
+    !/documentation/LICENSE.txt
+# FreeDOS's keyboard layouts (3.1): the source of dos_keyboard_layout_data.h, which isn't compiled again here
+keyb_lay https://gitlab.com/FreeDOS/base/keyb_lay.git 245294d7a118b03aeae1ddbfd82aea8f54ccb336
+    /*
+    !/SOURCE/
+    !/DOC/
+    /DOC/KEYB/LAYOUTS/*
+    !/DOC/KEYB/LAYOUTS/COPYING.TXT
+    !/DOC/KEYB/LAYOUTS/README.TXT

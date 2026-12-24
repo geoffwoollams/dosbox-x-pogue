@@ -1,0 +1,104 @@
+Subject: mapper: only the emulated joystick's own inputs stand down while the game reads it
+
+Patch 0004 has a controller's keys stand down while the game reads the joystick, so one press isn't taken twice, but
+it kept only a D-pad given as a hat. SDL gives the Steam Deck's D-pad as buttons 11 to 14, so in a fighting game's
+fighter choice (which reads the joystick) the D-pad did nothing. Now a button stands down only when the emulated
+joystick has it (the first two to six, by joystick type); the others (the Deck's D-pad, bumpers, View and Menu, an
+Xbox controller's View and Menu) always give their keys. A stick stands down only when the game reads the joystick's
+axes (a write to port 201h, which starts their timing, or INT 15h AH=84h DX=1) and only for the axes the emulated
+joystick has, so a game that reads only the buttons (a fighting game's fighter choice) keeps the stick's arrows,
+and the Deck's triggers keep their keys.
+
+--- a/include/joystick.h
++++ b/include/joystick.h
+@@ -41,6 +41,13 @@
+    bound to in the mapper (A as Enter, the stick as the arrows) stand down, so one press is not taken twice */
+ bool JOYSTICK_ReadRecently(void);
+ 
++/* wine-pogue: the guest started timing the joystick's axes (a write to port 201h, INT 15h AH=84h DX=1) */
++void JOYSTICK_NoteAxesRead(void);
++
++/* wine-pogue: the guest has read the joystick's axes in the last second: a stick's keys stand down; a game that only
++   reads the buttons keeps them */
++bool JOYSTICK_AxesReadRecently(void);
++
+ enum JoystickType {
+ 	JOY_NONE,
+ 	JOY_AUTO,
+--- a/src/hardware/joystick.cpp
++++ b/src/hardware/joystick.cpp
+@@ -58,6 +58,16 @@
+ bool JOYSTICK_ReadRecently(void) {
+ 	return PIC_FullIndex() - last_guest_read < 1000.0;
+ }
++
++static double last_guest_axes_read = -1e9;
++
++void JOYSTICK_NoteAxesRead(void) {
++	last_guest_axes_read = PIC_FullIndex();
++}
++
++bool JOYSTICK_AxesReadRecently(void) {
++	return PIC_FullIndex() - last_guest_axes_read < 1000.0;
++}
+ static bool write_active = false;
+ static bool swap34 = false;
+ bool button_wrapping_enabled = true;
+@@ -147,6 +157,7 @@
+     (void)port;//UNUSED
+     (void)iolen;//UNUSED
+ 	/* Store writetime index */
++	JOYSTICK_NoteAxesRead();
+ 	write_active = true;
+ 	last_write = (uint32_t)PIC_Ticks;
+ 	if (stick[0].enabled) {
+@@ -163,6 +174,7 @@
+     (void)val;//UNUSED
+     (void)port;//UNUSED
+     (void)iolen;//UNUSED
++	JOYSTICK_NoteAxesRead();
+ 	// Store writetime index
+ 	// Axes take time = 24.2 microseconds + ( 0.011 microseconds/ohm * resistance )
+ 	// to reset to 0
+--- a/src/ints/bios.cpp
++++ b/src/ints/bios.cpp
+@@ -7014,6 +7014,7 @@
+             }
+         } else if (reg_dx == 0x0001) {
+             JOYSTICK_NoteRead();
++            JOYSTICK_NoteAxesRead();
+             if (JOYSTICK_IsEnabled(0)) {
+                 reg_ax = (uint16_t)(JOYSTICK_GetMove_X(0)*127+128);
+                 reg_bx = (uint16_t)(JOYSTICK_GetMove_Y(0)*127+128);
+--- a/src/gui/sdl_mapper.cpp
++++ b/src/gui/sdl_mapper.cpp
+@@ -2008,6 +2008,7 @@
+ 
+         /* wine-pogue: the events below come from the controller (CKeyEvent::Active) */
+         struct stick_binds { stick_binds() { mapper_stick_binds = true; } ~stick_binds() { mapper_stick_binds = false; } } from_stick;
++        const bool mapper_stick_buttons = true;
+         Bitu i;
+ 
+         bool button_pressed[MAXBUTTON];
+@@ -2018,6 +2019,10 @@
+                 button_pressed[i % button_wrap]=true;
+         }
+         for (i=0; i<button_wrap; i++) {
++            /* wine-pogue: only a button the emulated joystick has stands down while the game reads it: the others
++               (on the Steam Deck its D-pad, which SDL gives as buttons 11 to 14, the bumpers, View and Menu) reach the
++               game only as their keys */
++            mapper_stick_binds = mapper_stick_buttons && i < (Bitu)emulated_buttons;
+             /* activate binding if button state has changed */
+             if (button_pressed[i]!=old_button_state[i]) {
+                 if (button_pressed[i]) ActivateBindList(&button_lists[i],32767,true);
+@@ -2029,6 +2034,10 @@
+         int* axis_map = stick == 0 ? &joy1axes[0] : &joy2axes[0];
+         for (i=0; i<axes; i++) {
+             int i1 = axis_map[i];
++            /* wine-pogue: a stick stands down only while the game reads the joystick's axes (a fighting game's
++               fighter choice reads only its buttons), and only an axis the emulated joystick has (not the Deck's
++               triggers) */
++            mapper_stick_binds = i < (Bitu)emulated_axes && JOYSTICK_AxesReadRecently();
+             Sint16 caxis_pos=SDL_JoystickGetAxis(sdl_joystick,i1);
+             /* activate bindings for joystick position */
+             if (caxis_pos>1) {

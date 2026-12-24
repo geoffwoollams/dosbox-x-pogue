@@ -1,0 +1,68 @@
+Subject: without the IBM Music Feature card
+
+Its emulation has the tables of the card's own ROM in it, so it is left out, with its settings ([imfc], off by default). DOSBox-X's
+other sound cards are all there.
+
+--- a/src/dosbox.cpp
++++ b/src/dosbox.cpp
+@@ -366,7 +366,6 @@
+ void                DISNEY_Init(Section*);
+ void                PS1SOUND_Init(Section*);
+ void                INNOVA_Init(Section*);
+-void                IMFC_Init(Section*);
+ void                SERIAL_Init(Section*);
+ void                DONGLE_Init(Section*);
+ #if C_IPX
+@@ -4280,23 +4279,6 @@
+     Pint->Set_help("The initial DMA channel of the Windows Sound System interface");
+     Pint->SetBasic(true);
+ 
+-    secprop = control->AddSection_prop("imfc", &Null_Init, Property::Changeable::WhenIdle);
+-    Pbool = secprop->Add_bool("imfc", Property::Changeable::WhenIdle, false);
+-    Pbool->Set_help("Enable the IBM Music Feature Card (disabled by default).");
+-    Phex = secprop->Add_hex("imfc_base", Property::Changeable::WhenIdle, 0x2A20);
+-    const char* const bases[] = { "2A20", "2A30", nullptr };
+-    Phex->Set_values(bases);
+-    Phex->Set_help("The IO base address of the IBM Music Feature Card (2A20 by default).");
+-    Pint = secprop->Add_int("imfc_irq", Property::Changeable::WhenIdle, 3);
+-    const char* const irqs[] = { "2", "3", "4", "5", "6", "7", nullptr };
+-    Pint->Set_values(irqs);
+-    Pint->Set_help("The IRQ number of the IBM Music Feature Card (3 by default).");
+-    Pstring = secprop->Add_string("imfc_filter", Property::Changeable::WhenIdle, "on");
+-    Pstring->Set_help(
+-        "Filter for the IBM Music Feature Card output:\n"
+-        "  on:        Filter the output (default).\n"
+-        "  off:       Don't filter the output.");
+-
+     secprop = control->AddSection_prop("speaker",&Null_Init,true);//done
+     Pbool = secprop->Add_bool("pcspeaker",Property::Changeable::WhenIdle,true);
+     Pbool->Set_help("Enable PC-Speaker emulation.");
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -8368,7 +8368,6 @@
+ #endif
+ void SBLASTER_Init();
+ void GUS_Init();
+-void IMFC_Init();
+ void INNOVA_Init();
+ void WSS_Init();
+ void PCSPEAKER_Init();
+@@ -10325,7 +10324,6 @@
+         DISNEY_Init();
+         GUS_Init();
+         IDE_Init();
+-        IMFC_Init();
+         INNOVA_Init();
+         WSS_Init();
+         BIOS_Init();
+--- a/src/hardware/Makefile.am
++++ b/src/hardware/Makefile.am
+@@ -7,7 +7,7 @@
+ 
+ noinst_LIBRARIES = libhardware.a
+ 
+-libhardware_a_SOURCES = adlib.cpp dma.cpp gameblaster.cpp hardware.cpp imfc.cpp iohandler.cpp joystick.cpp keyboard.cpp \
++libhardware_a_SOURCES = adlib.cpp dma.cpp gameblaster.cpp hardware.cpp iohandler.cpp joystick.cpp keyboard.cpp \
+ 			memory.cpp mixer.cpp pcspeaker.cpp pci_bus.cpp pic.cpp sblaster.cpp tandy_sound.cpp timer.cpp \
+ 			vga.cpp vga_attr.cpp vga_crtc.cpp vga_dac.cpp vga_draw.cpp vga_gfx.cpp vga_other.cpp \
+ 			vga_memory.cpp vga_misc.cpp vga_seq.cpp vga_xga.cpp vga_s3.cpp vga_s3d.cpp vga_tseng.cpp vga_paradise.cpp \

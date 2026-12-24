@@ -1,0 +1,15 @@
+Subject: SDL_net's build script takes $SDLNET_HOST
+
+so that it can be built for another processor (scripts/build.sh).
+
+--- a/vs/sdlnet/build-dosbox.sh
++++ b/vs/sdlnet/build-dosbox.sh
+@@ -20,7 +20,7 @@
+ 
+ cd linux-build || exit 1
+ 
+-opts=
++opts=$SDLNET_HOST
+ 
+ sys=`uname -s`
+ 
