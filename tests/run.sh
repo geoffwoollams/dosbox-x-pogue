@@ -73,6 +73,20 @@ T
     if [ "$arch" = x86_64 ]; then
         check "the picture's shader" bash -c 'grep -q "Loaded GLSL shader" "$1" && ! grep -iE "shader.*(error|fail|not found|unable)" "$1"' _ "$log"
         check "something is on the screen" bash -c '[ "$(convert "$1" -unique-colors -format %w info:)" -gt 50 ]' _ "$work/screen.png"
+        # a chessboard of single pixels, which are 3 x 4 of the screen's here
+        printf '\xb8\x13\x00\xcd\x10\xb8\x00\xa0\x8e\xc0\x31\xff\x89\xf8\x31\xd2\xbb\x40\x01\xf7\xf3\x31\xd0\x24\x01\xf6\xd8\x24\x0f\xaa\x81\xff\x00\xfa\x72\xe8\xeb\xfe' > "$work/c/CHESS.COM"
+        for shader in pixel_perfect pixel_perfect-scanlines; do
+            printf '%s\n' '[sdl]' output=opengl windowresolution=1280x800 windowposition=0,0 showmenu=false '[dosbox]' 'quit warning=false' '[render]' \
+                aspect=true doublescan=false scaler=none glshader=$shader '[autoexec]' "mount c $work/c" c: CHESS.COM > "$work/$shader.conf"
+            HOME=$work/home XDG_DATA_HOME=$box/share WAYLAND_DISPLAY=/nonexistent SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy \
+                xvfb-run -a -s "-screen 0 1280x800x24" bash -c '
+                "$1/bin/dosbox-x" -conf "$2/$3.conf" -fastlaunch > "$2/$3.log" 2>&1 & pid=$!
+                sleep 8
+                import -window root "$2/$3.png"
+                kill $pid; wait $pid' _ "$box" "$work" $shader
+            dark=; [ $shader = pixel_perfect ] || dark=dark
+            check "$shader: the pixels are equally large" python3 -I tests/pixels.py "$work/$shader.png" 3 4 $dark
+        done
     fi
 done
 exit $fail

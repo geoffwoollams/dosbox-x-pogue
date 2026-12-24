@@ -51,6 +51,7 @@ Its shaders (share/dosbox-x/glshaders):
   pixellate: Copyright (c) 2011, 2012 Fes. The ISC licence, which is in it.
   advinterp2x and 3x, advmame2x and 3x, rgb2x and 3x, scan2x and 3x, tv2x and 3x, sharp, default: DOSBox's own, Copyright (C)
       2002-2021 The DOSBox Team, under the GNU GPL 2 or later. They are in the program, and their files here are empty.
+  pixel_perfect, pixel_perfect-scanlines: dosbox-x-pogue's own, Copyright (C) 2026 Geoff Woollams, under the GNU GPL 3 or later.
   none: no shader, an empty file.
 
 DOSBox-X's CREDITS.md, below, also names parts that aren't in this build, FreeDOS's programs among them.

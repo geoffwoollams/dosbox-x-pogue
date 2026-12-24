@@ -17,7 +17,9 @@ What it does besides DOSBox-X's own:
 - Windows 3.x to ME and Windows NT shut down properly when their window closes, wake from standby, and keep the mouse and the
   keyboard while they have them;
 - Windows NT 3.1 to 4.0 install from their CDs, and start;
-- a CRT look for flat screens, `crt-lottes-flat`, and General MIDI music without setting anything up: FluidSynth is built in, and the
+- a CRT look for flat screens, `crt-lottes-flat`, and looks with sharp pixels that are all equally large, `pixel_perfect` and
+  `pixel_perfect-scanlines`;
+- General MIDI music without setting anything up: FluidSynth is built in, and the
   GeneralUser GS sounds come with it.
 
 It is for 64-bit Linux with glibc 2.35 or later, on x86-64, or on ARM64 (experimental), and is a download of about 33 MB, most of it the
@@ -54,8 +56,8 @@ games that come without theirs. The separate DOS programs that DOSBox-X has ther
 FORMAT and EDLIN), 4DOS, CWSDPMI, ZIP and UNZIP, EDIT, the music players, the NE2000 driver, and small tools such as DSXMENU, HEXMEM,
 IPSMAKE, IPSPATCH, VGA, EGA, CGA and CLR. A DOS program can be added in a `drivez` folder beside `dosbox-x.conf`. Also not in it are Glide
 passthrough (the emulated Voodoo card is), the IBM Music Feature card, a few of the shaders (ScanLine, crt-nes-mini, fakelottes,
-pixel_perfect, pixel_perfect-scanlines, yee64 and yeetron), and four Japanese fonts: where neither the system nor the settings have one,
-Japanese text is in smaller characters, without half-width katakana.
+yee64 and yeetron), and four Japanese fonts: where neither the system nor the settings have one, Japanese text is in smaller characters,
+without half-width katakana.
 
 ## Licences
 
