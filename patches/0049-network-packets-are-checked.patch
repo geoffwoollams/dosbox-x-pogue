@@ -1,0 +1,189 @@
+Subject: IPX, NE2000: what comes from the network or a program is checked first
+
+Packets shorter than their own header are dropped. IPX by way of the NE2000 is sent only while there is a connection, and every
+byte of the IPX server's answer is set.
+
+The NE2000 takes and sends frames within its own memory. A short frame is filled up with zeros, and one that goes around the
+ring is copied with its own length.
+
+--- a/src/hardware/ipx.cpp
++++ b/src/hardware/ipx.cpp
+@@ -362,7 +362,7 @@
+ 	for(i=0;i<socketCount-1;i++) {
+ 		if (opensockets[i] == sockNum) {
+ 			// Realign list of open sockets
+-			memcpy(&opensockets[i], &opensockets[i+1], size_t(SOCKTABLESIZE - (i + 1)));
++			memmove(&opensockets[i], &opensockets[i+1], size_t(SOCKTABLESIZE - (i + 1)) * sizeof(opensockets[0]));
+ 			break;
+ 		}
+ 	}
+@@ -623,6 +623,8 @@
+ void NE2K_IncomingIPX(const unsigned char *buf,unsigned int len);
+ 
+ static void receivePacket(uint8_t *buffer, int16_t bufSize) {
++	if (bufSize < (int)sizeof(IPXHeader)) return; // wine-pogue: not an IPX packet
++
+ 	ECBClass *useECB;
+ 	ECBClass *nextECB;
+ 	uint16_t *bufword = (uint16_t *)buffer;
+@@ -690,6 +692,8 @@
+ 
+ 	(void)vari;
+ 
++	if (!incomingPacket.connected) return; // wine-pogue: the socket is closed
++
+ 	outPacket.channel = UDPChannel;
+ 	outPacket.data = (unsigned char*)outptr;
+ 	outPacket.len = outlen;
+@@ -826,7 +830,7 @@
+ 	regHeader = (IPXHeader *)buffer;
+ 	
+ 	result = SDLNet_UDP_Recv(ipxClientSocket, &regPacket);
+-	if (result != 0) {
++	if (result != 0 && regPacket.len >= (int)sizeof(IPXHeader)) {
+ 		memcpy(outHeader, regHeader, sizeof(IPXHeader));
+ 		return true;
+ 	}
+@@ -908,7 +912,7 @@
+ 					}
+ 					CALLBACK_Idle();
+ 					result = SDLNet_UDP_Recv(ipxClientSocket, &regPacket);
+-					if (result != 0) {
++					if (result != 0 && regPacket.len >= (int)sizeof(IPXHeader)) {
+ 						memcpy(localIpxAddr.netnode, regHeader.dest.addr.byNode.node, sizeof(localIpxAddr.netnode));
+ 						memcpy(localIpxAddr.netnum, regHeader.dest.network, sizeof(localIpxAddr.netnum));
+ 						break;
+--- a/src/hardware/ipxserver.cpp
++++ b/src/hardware/ipxserver.cpp
+@@ -128,6 +128,7 @@
+ 	IPXHeader regHeader;
+ 	UDPpacket regPacket;
+ 
++	memset(&regHeader, 0, sizeof(regHeader));
+ 	SDLNet_Write16(0xffff, regHeader.checkSum);
+ 	SDLNet_Write16(sizeof(regHeader), regHeader.length);
+ 	
+@@ -170,7 +171,7 @@
+ 
+ 
+ 	result = SDLNet_UDP_Recv(ipxServerSocket, &inPacket);
+-	if (result != 0) {
++	if (result != 0 && inPacket.len >= (int)sizeof(IPXHeader)) { // (anything shorter isn't an IPX packet)
+ 		// Check to see if incoming packet is a registration packet
+ 		// For this, I just spoofed the echo protocol packet designation 0x02
+ 		IPXHeader *tmpHeader;
+--- a/src/hardware/ne2000.cpp
++++ b/src/hardware/ne2000.cpp
+@@ -256,6 +256,12 @@
+   //DEV_pic_lower_irq(BX_NE2K_THIS s.base_irq);
+ }
+ 
++// wine-pogue: whether these bytes, by the card's own addresses, are in its memory. Programs can write any page in its registers
++static bool ne2k_in_memory(unsigned int start, unsigned int len)
++{
++  return start >= BX_NE2K_MEMSTART && start <= BX_NE2K_MEMEND && len <= BX_NE2K_MEMEND - start;
++}
++
+ //
+ // read_cr/write_cr - utility routines for handling reads/writes to
+ // the Command Register
+@@ -305,7 +311,7 @@
+   BX_NE2K_THIS s.CR.pgsel = (value & 0xc0) >> 6;
+ 
+     // Check for send-packet command
+-    if (BX_NE2K_THIS s.CR.rdma_cmd == 3) {
++    if (BX_NE2K_THIS s.CR.rdma_cmd == 3 && ne2k_in_memory(BX_NE2K_THIS s.bound_ptr * 256u, 4)) {
+ 	// Set up DMA read from receive ring
+ 		BX_NE2K_THIS s.remote_start = BX_NE2K_THIS s.remote_dma =
+ 			BX_NE2K_THIS s.bound_ptr * 256;
+@@ -322,6 +328,7 @@
+ 		if (BX_NE2K_THIS s.TCR.loop_cntl != 1) {
+ 			BX_INFO("Loop mode %d not supported.", BX_NE2K_THIS s.TCR.loop_cntl);
+ 		} else {
++			if (ne2k_in_memory(BX_NE2K_THIS s.tx_page_start * 256u, BX_NE2K_THIS s.tx_bytes))
+ 			rx_frame (& BX_NE2K_THIS s.mem[BX_NE2K_THIS s.tx_page_start*256 -
+ 				BX_NE2K_MEMSTART],
+ 				BX_NE2K_THIS s.tx_bytes);
+@@ -354,13 +361,15 @@
+     printf("");
+ #endif
+ 
+-    if (CaptureState & CAPTURE_NETWORK) Capture_WritePacket(true/*send*/,&s.mem[s.tx_page_start*256 - BX_NE2K_MEMSTART],s.tx_bytes);
++    const bool tx_in_memory = ne2k_in_memory(BX_NE2K_THIS s.tx_page_start * 256u, BX_NE2K_THIS s.tx_bytes);
++
++    if (tx_in_memory && (CaptureState & CAPTURE_NETWORK)) Capture_WritePacket(true/*send*/,&s.mem[s.tx_page_start*256 - BX_NE2K_MEMSTART],s.tx_bytes);
+ 
+     // Send the packet to the system driver
+ 	/* TODO: Transmit packet */
+     //BX_NE2K_THIS ethdev->sendpkt(& BX_NE2K_THIS s.mem[BX_NE2K_THIS s.tx_page_start*256 - BX_NE2K_MEMSTART], BX_NE2K_THIS s.tx_bytes);
+ 
+-	{
++	if (tx_in_memory) {
+ #if !defined(OSFREE)
+ # if C_IPX
+ 		const unsigned char *outptr = NULL;
+@@ -481,7 +490,7 @@
+ 
+   if ((address >= BX_NE2K_MEMSTART) && (address < BX_NE2K_MEMEND)) {
+     BX_NE2K_THIS s.mem[address - BX_NE2K_MEMSTART] = value & 0xff;
+-    if (io_len == 2)
++    if (io_len == 2 && address + 1 < BX_NE2K_MEMEND)
+       BX_NE2K_THIS s.mem[address - BX_NE2K_MEMSTART + 1] = value >> 8;
+   } else
+     BX_DEBUG("out-of-bounds chipmem write, %04X", address);
+@@ -1382,6 +1391,14 @@
+   // out how many 256-byte pages the frame would occupy
+   pages = (int)((io_len + 4u + 4u + 255u)/256u);
+ 
++  // wine-pogue: a ring that isn't in the card's memory, or too small for the frame, takes nothing
++  if (BX_NE2K_THIS s.page_stop <= BX_NE2K_THIS s.page_start ||
++      !ne2k_in_memory(BX_NE2K_THIS s.page_start * 256u, (BX_NE2K_THIS s.page_stop - BX_NE2K_THIS s.page_start) * 256u) ||
++      BX_NE2K_THIS s.curr_page < BX_NE2K_THIS s.page_start || BX_NE2K_THIS s.curr_page >= BX_NE2K_THIS s.page_stop ||
++      pages > BX_NE2K_THIS s.page_stop - BX_NE2K_THIS s.page_start) {
++    return;
++  }
++
+   if (BX_NE2K_THIS s.curr_page < BX_NE2K_THIS s.bound_ptr) {
+     avail = BX_NE2K_THIS s.bound_ptr - BX_NE2K_THIS s.curr_page;    
+   } else {
+@@ -1407,7 +1424,13 @@
+     return;
+   }
+   // some computers don't care...
+-  if (io_len < 60) io_len=60;
++  unsigned char padded[60];
++  if (io_len < 60) {
++    memset(padded, 0, sizeof(padded));
++    memcpy(padded, buf, io_len);
++    buf = pktbuf = padded;
++    io_len = 60;
++  }
+ 
+   // Do address filtering if not in promiscuous mode
+   if (! BX_NE2K_THIS s.RCR.promisc) {
+@@ -1463,11 +1486,12 @@
+     unsigned int endbytes = (unsigned int)(BX_NE2K_THIS s.page_stop - BX_NE2K_THIS s.curr_page) 
+       * 256u;
+     memcpy(startptr, pkthdr, 4);
+-    memcpy(startptr + 4, buf, (size_t)(endbytes - 4u));
++    const unsigned int firstbytes = io_len < endbytes - 4u ? io_len : endbytes - 4u;
++    memcpy(startptr + 4, buf, (size_t)firstbytes);
+     startptr = & BX_NE2K_THIS s.mem[BX_NE2K_THIS s.page_start * 256u -
+ 				 BX_NE2K_MEMSTART];
+-    memcpy(startptr, (void *)(pktbuf + endbytes - 4u),
+-	   (size_t)(io_len - endbytes + 8u));
++    memcpy(startptr, (void *)(pktbuf + firstbytes),
++	   (size_t)(io_len - firstbytes));
+     BX_NE2K_THIS s.curr_page = nextpage;
+   }
+   
+--- a/src/misc/ethernet_ethnet.cpp
++++ b/src/misc/ethernet_ethnet.cpp
+@@ -667,6 +667,7 @@
+ 					use_session_id = 0;
+ 					length = udp.len;
+ 					r += 2;
++					if (r > rf) r = rf; /* wine-pogue: shorter than its header */
+ 
+ 					if ((r+4) <= rf) {
+ 						use_session_id = be32toh(*((uint32_t*)r)); r+=4;

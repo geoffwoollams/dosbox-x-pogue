@@ -1,0 +1,186 @@
+Subject: null modem, modem: links over ENet, TCP and pipes end cleanly
+
+An ENet server goes on listening after a caller is refused or hangs up, with a host of its own instead of the one it gave
+away, and the port is free again when the other side has gone. The address compared with 127.0.0.1 is the caller's, so
+callers from this computer are let in. Sending on a link that has ended or timed out is an error, a packet is as large as
+DOSBox-X sends them at most, and what a peer leaves out of one is zero.
+
+A null modem whose peer hangs up while its last bytes are read no longer goes on with that link, or frees its server twice,
+and writing to a pipe whose other end has gone is an error, not the end of the program.
+
+--- a/include/enet.h
++++ b/include/enet.h
+@@ -1570,6 +1570,9 @@
+             if (data != NULL) {
+                 memcpy(packet->data, data, dataLength);
+             }
++            else {
++                memset(packet->data, 0, dataLength); /* wine-pogue: fragments fill it, but perhaps not all of it */
++            }
+         }
+ 
+         packet->referenceCount = 0;
+--- a/src/hardware/serialport/misc_util.cpp
++++ b/src/hardware/serialport/misc_util.cpp
+@@ -243,6 +243,7 @@
+ 	                        0  // assume any amount of outgoing bandwidth
+ 	);
+ 	if (host) {
++		host->maximumPacketSize = 65535; // wine-pogue: what SendArray sends at most
+ 		LOG_MSG("ENET: Server listening on port %d", port);
+ 	} else {
+ 		LOG_MSG("ENET: Failed to create server on port %d", port);
+@@ -267,17 +268,26 @@
+ // convert an ENet address to a string
+ static char *enet_address_to_string(const ENetAddress &address)
+ {
+-	static char ip_buf[INET_ADDRSTRLEN];
++	static char ip_buf[INET6_ADDRSTRLEN];
++    ip_buf[0] = 0;
+     #if !defined(_WIN32_WINDOWS)
+ 	enet_address_get_host_ip_new(&address, ip_buf, sizeof(ip_buf));
+-    #else
+-    ip_buf[0] = 0;
+     #endif
+-	return ip_buf;
++	/* wine-pogue: an IPv4 address as it is usually written */
++	return strncmp(ip_buf, "::ffff:", 7) ? ip_buf : ip_buf + 7;
+ }
+ 
+ NETClientSocket *ENETServerSocket::Accept()
+ {
++	/* wine-pogue: the last client took the host with it, and has ended it by now */
++	if (nowClient) {
++		host = enet_host_create(&address, 1, 1, 0, 0);
++		if (!host) return nullptr;
++		host->maximumPacketSize = 65535;
++		nowClient = false;
++	}
++	if (!host) return nullptr;
++
+ 	ENetEvent event;
+ 	while (enet_host_service(host, &event, 0) > 0) {
+ 		switch (event.type) {
+@@ -326,6 +336,7 @@
+ 		            destination, port);
+ 		return;
+ 	}
++	client->maximumPacketSize = 65535;
+ 
+ 	enet_address_set_host(&address, destination);
+ 	address.port = port;
+@@ -369,8 +380,8 @@
+ {
+ 	assert(host);
+ 	client  = host;
+-	address = client->address;
+ 	peer    = &client->peers[0];
++	address = peer->address;
+ 	isopen  = true;
+ 	LOG_MSG("ENET: Established connection to client %s:%u",
+ 	         enet_address_to_string(peer->address), peer->address.port);
+@@ -378,13 +389,14 @@
+ 
+ ENETClientSocket::~ENETClientSocket()
+ {
+-	if (isopen) {
++	if (client) { /* wine-pogue: also when the other side has hung up, or the port stays taken */
+ 		assert(peer);
+-		enet_peer_reset(peer);
+-		enet_host_destroy(client);
+ 		LOG_MSG("ENET: Closed connection to client %s:%u",
+ 		         enet_address_to_string(peer->address), peer->address.port);
++		if (isopen) enet_peer_reset(peer);
++		enet_host_destroy(client);
+ 		client = nullptr;
++		peer = nullptr;
+ 		isopen = false;
+ 	}
+ }
+@@ -399,12 +411,13 @@
+ 		return SocketState::Good;
+ 	}
+ 
+-	return SocketState::Empty;
++	return isopen ? SocketState::Empty : SocketState::Closed;
+ }
+ 
+ bool ENETClientSocket::Putchar(uint8_t val)
+ {
+ 	updateState();
++	if (!isopen || !client) return false;
+ 
+ 	const auto packet = enet_packet_create(&val, 1, ENET_PACKET_FLAG_RELIABLE);
+ 
+@@ -431,6 +444,7 @@
+ bool ENETClientSocket::SendArray(const uint8_t *data, size_t n)
+ {
+ 	updateState();
++	if (!isopen || !client) return false;
+ 
+ 	// The UDP protocol sets a maximum packt size of 65535 bytes:
+ 	// an 8-byte header and 65,527-byte payload.
+@@ -503,11 +517,7 @@
+ {
+ 	updateState();
+ 	assert(buffer);
+-    #if !defined(_WIN32_WINDOWS)
+-	enet_address_get_host_ip(&address, buffer, 16);
+-    #else
+-    buffer[0] = 0;
+-    #endif
++	snprintf(buffer, INET_ADDRSTRLEN, "%s", enet_address_to_string(address));
+ 	return true;
+ }
+ 
+@@ -555,6 +565,7 @@
+ 			enet_peer_reset(peer);
+ 			enet_host_destroy(client);
+ 			client = nullptr;
++			peer = nullptr;
+ 			connecting = false;
+ 			isopen     = false;
+ 		}
+--- a/src/hardware/serialport/nullmodem.cpp
++++ b/src/hardware/serialport/nullmodem.cpp
+@@ -305,7 +305,10 @@
+ 		serversocket = NETServerSocket::NETServerFactory(socketType,serverport,bindTarget);
+ 		if (serversocket->isopen)
+ 			setEvent(SERIAL_SERVER_POLLING_EVENT, 50);
+-		else delete serversocket;
++		else {
++			delete serversocket;
++			serversocket = nullptr;
++		}
+ 	} else if (dtrrespect) {
+ 		setEvent(SERIAL_NULLMODEM_DTR_EVENT,50);
+ 		DTR_delta = getDTR(); // try to reconnect the next time DTR is set
+@@ -348,7 +351,8 @@
+ 							removeEvent(SERIAL_RX_EVENT);
+ 							if (doReceive()) {
+ 								// read away everything
+-								while(doReceive());
++								while(clientsocket && doReceive());
++								if (!clientsocket) break; // wine-pogue: it hung up
+ 								rx_state=N_RX_WAIT;
+ 								setEvent(SERIAL_RX_EVENT, bytetime*0.9f);
+ 							} else {
+--- a/src/misc/localpipe.cpp
++++ b/src/misc/localpipe.cpp
+@@ -238,10 +238,15 @@
+ 	}
+ }
+ 
++#ifndef MSG_NOSIGNAL
++#define MSG_NOSIGNAL 0
++#endif
++
++// wine-pogue: MSG_NOSIGNAL, or writing to a peer that has gone ends the program
+ long LocalPipe_Send(localpipe_t handle, const void *buf, size_t len) {
+ 	if (handle == LOCALPIPE_INVALID) return -1;
+ 	for (;;) {
+-		ssize_t n = send((int)handle, buf, len, 0);
++		ssize_t n = send((int)handle, buf, len, MSG_NOSIGNAL);
+ 		if (n >= 0) return (long)n;
+ 		if (errno == EINTR) continue;
+ 		if (would_block(errno)) return 0;

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Starts the built DOSBox-X on a desktop nobody sees, without a game: what is in its folder, what DOS says, drive Z, the CRT
-# picture and MIDI music. aarch64 runs in qemu, without a picture.
+# picture, MIDI music, IPX and a serial link. aarch64 runs in qemu, without a picture.
 # usage: tests/run.sh [x86_64] [aarch64]    both, unless one is named, after scripts/build.sh. Leaves its files in build/tests/
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -42,6 +42,12 @@ music() {
         mididevice=synth midiconfig="$soundfont" '[autoexec]' "mount c $work/music/c" c: NOTE.COM exit > "$work/music/run.conf"
     SOUND=disk SDL_DISKAUDIOFILE=$work/music/sound.raw hidden "$box/bin/dosbox-x" -conf "$work/music/run.conf" -fastlaunch > "$work/music/log.txt" 2>&1
     check "the synthesizer plays, rests and plays again" python3 -I tests/sound.py "$work/music/sound.raw" 48000
+}
+
+network() {
+    mkdir -p "$work/network"
+    hidden python3 -I tests/network.py "$work/network" "$box/bin/dosbox-x" > "$work/network/log.txt" 2>&1
+    check "IPX and a null modem over the network" [ $? = 0 ]
 }
 
 for arch; do
@@ -94,7 +100,7 @@ T
     if [ "$arch" = x86_64 ]; then
         mkdir -p "$work/parts"
         printf '\xb8\x13\x00\xcd\x10\xb8\x00\xa0\x8e\xc0\x31\xff\x89\xf8\x31\xd2\xbb\x40\x01\xf7\xf3\x31\xd0\x24\x01\xf6\xd8\x24\x0f\xaa\x81\xff\x00\xfa\x72\xe8\xeb\xfe' > "$work/c/CHESS.COM"
-        for part in 'chessboard pixel_perfect' 'chessboard pixel_perfect-scanlines' music; do
+        for part in 'chessboard pixel_perfect' 'chessboard pixel_perfect-scanlines' music network; do
             $part > "$work/parts/$part" 2>&1 &
         done
         hidden bash -c '
