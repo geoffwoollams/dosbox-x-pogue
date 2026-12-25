@@ -18,6 +18,7 @@ for arch; do
         "dist/wine-pogue-dosbox-x-$arch.tar.xz" "$box"
     check "the archive matches its checksum" bash -c 'cd dist && sha256sum -c "$1"' _ "wine-pogue-dosbox-x-$arch.tar.xz.sha256"
     check "FEATURES" grep -qx 'embed keys nt' "$box/FEATURES"
+    check "libraries are looked for only where the system has them" bash -c '! readelf -dW "$1" | grep -E "RPATH|RUNPATH"' _ "$box/bin/dosbox-x"
 
     # what DOS sees goes into files on its drive C
     if [ "$arch" = x86_64 ]; then root=$work soundfont=$box/soundfonts/GeneralUser-GS.sf2

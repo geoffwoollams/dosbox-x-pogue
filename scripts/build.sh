@@ -94,7 +94,7 @@ for arch; do
         if [ ! -f Makefile ]; then
             chmod +x configure
             # the C++ runtime linked in (and its symbols kept inside), so players need no particular libstdc++
-            CPPFLAGS="-I$deps/include" LDFLAGS="-L$deps/lib -Wl,-rpath,\$ORIGIN/../lib -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL" \
+            CPPFLAGS="-I$deps/include" LDFLAGS="-L$deps/lib -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL" \
                 LIBS="-lm -lpthread" \
                 ./configure $host --prefix=/usr --enable-sdl2 --disable-avcodec --disable-libslirp --disable-alsa-midi \
                 --disable-freetype --disable-debug --disable-printer
@@ -129,6 +129,8 @@ for arch; do
     [ -n "$needed" ] || die "can't read which libraries $out/bin/dosbox-x needs"
     bad=$(grep -v -E '^(ld-linux-x86-64|ld-linux-aarch64|libc|libm|libpthread|libdl|librt|libX11|libXext|libXrandr|libGL|libOpenGL|libEGL|libasound)\.so' <<< "$needed" || true)
     [ -z "$bad" ] || die "it needs libraries players may not have: $bad"
+    # and looked for only where the system has them
+    ! readelf -dW "$out/bin/dosbox-x" | grep -E 'RPATH|RUNPATH' || die "it looks for libraries in a folder of its own"
     asset=wine-pogue-dosbox-x-$arch.tar.xz
     tar -C "dist/$arch" --sort=name --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --mtime=@0 -cf - dosbox-x | nice -n 19 xz -T"$jobs" -9e > "dist/$asset"
     (cd dist && sha256sum "$asset" > "$asset.sha256")
