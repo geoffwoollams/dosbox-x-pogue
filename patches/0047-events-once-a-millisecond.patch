@@ -1,0 +1,25 @@
+Subject: sdlmain: look for events once a millisecond
+
+DOSBox-X looks for the window's events after every emulated millisecond and again before it waits for the next. When it
+catches up, or in fast forward, that is many times within one millisecond, each with several system calls. Once in each
+millisecond is enough, and no key or movement comes later than that.
+
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -6362,6 +6362,16 @@
+ #endif
+ 
+ void GFX_Events() {
++#if defined(C_SDL2)
++    /* wine-pogue: once a millisecond is enough. This is called after every emulated millisecond, of which there are many in
++       one when catching up or in fast forward, and again before waiting for the next */
++    static Uint32 last_events = 0;
++    static bool had_events = false;
++    const Uint32 now_events = SDL_GetTicks();
++    if (had_events && now_events == last_events) return;
++    had_events = true;
++    last_events = now_events;
++#endif
+     CheckMapperKeyboardLayout();
+ #if defined(C_SDL2) /* SDL 2.x---------------------------------- */
+     /* wine-pogue: the in-game menu opened: pause the game, quiet (once; the pause loop runs from a PIC event) */
