@@ -1,0 +1,17 @@
+Subject: save states: one with another memory size is not loaded
+
+With forceloadstate, or when the question was answered with yes, the rest of the state was loaded without its memory.
+
+--- a/src/misc/savestates.cpp
++++ b/src/misc/savestates.cpp
+@@ -736,7 +736,9 @@
+ 				snprintf(tmp,sizeof(tmp),"%d MB",current_mb);
+ 				loadstate_detail_current = tmp;
+ 			}
+-			if(!force_load_state&&!loadstateconfirm(2)) {
++			/* wine-pogue: never loaded, as its programs would find another one's memory */
++			if(!force_load_state) loadstateconfirm(2);
++			{
+ 				int size=atoi(buffer)*4096/1024/1024;
+ 				LOG_MSG("Aborted. Check your memory size: %d MB", size);
+ 				load_err=true;

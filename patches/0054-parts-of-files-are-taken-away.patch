@@ -1,0 +1,157 @@
+Subject: overlays, save states: no part of a file stays on a full disk
+
+The part of a copy was looked for under its name in DOS, and stayed when the folder has small letters or a long name on the
+host. It is now taken away where it was made. The files flagged to go with a save state are written beside the old ones too.
+
+--- a/src/dos/dos_programs.cpp
++++ b/src/dos/dos_programs.cpp
+@@ -9984,6 +9984,8 @@
+ 	while (i < MAX_FLAGS && g_flagged_files[i] == NULL) i++;
+ 	if (i < MAX_FLAGS) {
+ 		zipFile zf;
++		const std::string newfile = std::string(zipfile) + ".tmp";
++		bool whole = true;
+ 		{
+ 			const char *global_comment = "DOSBox-X flagged file save state";
+ 			zlib_filefunc64_def ffunc;
+@@ -9992,8 +9994,8 @@
+ #else
+ 			fill_fopen64_filefunc(&ffunc);
+ #endif
+-			remove(zipfile);
+-			zf = zipOpen2_64(zipfile,APPEND_STATUS_CREATE,&global_comment,&ffunc);
++			/* wine-pogue: beside the old one, which stays until this one is whole */
++			zf = zipOpen2_64(newfile.c_str(),APPEND_STATUS_CREATE,&global_comment,&ffunc);
+ 		}
+ 		if (zf != NULL) {
+ 			while (i < MAX_FLAGS) {
+@@ -10013,18 +10015,26 @@
+ 							uint16_t n = sizeof(buffer);
+ 							DOS_ReadFile(handle,buffer,&n);
+ 							if (n == 0) break;
+-							if (zos.xsputn((zip_ostreambuf::char_type*)buffer,n) < n) break;
++							if (zos.xsputn((zip_ostreambuf::char_type*)buffer,n) < n) { whole = false; break; }
+ 						} while(1);
+ 
+-						zos.close();
++						if (zos.close() != ZIP_OK) whole = false;
+ 					}
++					else whole = false;
+ 
+ 					DOS_CloseFile(handle);
+ 				}
+ 
+ 				i++;
+ 			}
+-			zipClose(zf,NULL);
++			if (zipClose(zf,NULL) != ZIP_OK) whole = false;
++#if defined(WIN32)
++			if (whole) remove(zipfile);
++#endif
++			if (!whole || rename(newfile.c_str(), zipfile) != 0) {
++				remove(newfile.c_str());
++				LOG_MSG("The flagged files could not be saved: %s", zipfile);
++			}
+ 		}
+ 	}
+ 
+--- a/src/dos/drive_overlay.cpp
++++ b/src/dos/drive_overlay.cpp
+@@ -362,7 +362,7 @@
+ //This function is used to create copies of existing files, so all leading directories exist in the original.
+ 
+ #if !defined(OSFREE)
+-FILE* Overlay_Drive::create_file_in_overlay(const char* dos_filename, char const* mode) {
++FILE* Overlay_Drive::create_file_in_overlay(const char* dos_filename, char const* mode, std::string* made) {
+ 	char newname[CROSS_LEN];
+ 	strcpy(newname,overlaydir); //TODO GOG make part of class and join in 
+ 	strcat(newname,dos_filename); //HERE we need to convert it to Linux TODO
+@@ -387,6 +387,7 @@
+ 	else {
+ 		f = fopen_wrap(newname,mode);
+ 	}
++	if (made) *made = newname; /* wine-pogue: the path on the host, for taking the file away again */
+ 	//Check if a directory is part of the name:
+ 	char* dir = strrchr_dbcs((char *)dos_filename,'\\');
+ 	if (!f && dir && *dir) {
+@@ -422,6 +423,7 @@
+ 			else {
+ 				f = fopen_wrap(temp_name,mode);
+ 			}
++			if (made) *made = temp_name;
+ 		}
+ 		if (!f) {
+ 			strcpy(temp_name,dirCache.GetExpandName(GetCrossedName(basedir,dos_filename)));
+@@ -441,6 +443,7 @@
+ 			else {
+ 				f = fopen_wrap(newname,mode);
+ 			}
++			if (made) *made = newname;
+ 		}
+ 	}
+ 
+@@ -462,10 +465,8 @@
+ }
+ 
+ /* wine-pogue: part of a file in the overlay would hide the whole one below it */
+-static void remove_part_of_copy(const char *overlaydir, const char *dos_filename) {
+-	char name[CROSS_LEN];
+-	snprintf(name, sizeof(name), "%s%s", overlaydir, dos_filename);
+-	CROSS_FILENAME(name);
++static void remove_part_of_copy(const std::string &made) {
++	const char *name = made.c_str();
+ 	const host_cnv_char_t* host_name = CodePageGuestToHost(name);
+ #ifdef host_cnv_use_wchar
+ 	if (host_name != NULL) _wunlink(host_name);
+@@ -485,20 +486,19 @@
+ 	fseek(lhandle,0L,SEEK_SET);
+ 	
+ 	FILE* newhandle = NULL;
+-	const char* overlaydir = NULL;
++	std::string made;
+ 	uint8_t drive_set = GetDrive();
+ 	if (drive_set != 0xff && drive_set < DOS_DRIVES && Drives[drive_set]){
+ 		Overlay_Drive* od = dynamic_cast<Overlay_Drive*>(Drives[drive_set]);
+ 		if (od) {
+-			newhandle = od->create_file_in_overlay(GetName(),"wb+"); //todo check wb+
+-			overlaydir = od->getOverlaydir();
++			newhandle = od->create_file_in_overlay(GetName(),"wb+",&made); //todo check wb+
+ 		}
+ 	}
+  
+ 	if (!newhandle || !copy_whole(lhandle,newhandle)) {
+ 		if (newhandle) {
+ 			fclose(newhandle);
+-			remove_part_of_copy(overlaydir,GetName());
++			remove_part_of_copy(made);
+ 		}
+ 		clearerr(lhandle);
+ 		fseek(lhandle,location_in_old_file,SEEK_SET);
+@@ -2063,13 +2063,14 @@
+ 			o = fopen_wrap(newold,"rb");
+ 		}
+ 		if (!o) return false;
+-		FILE* n = create_file_in_overlay(newname,"wb+");
++		std::string made;
++		FILE* n = create_file_in_overlay(newname,"wb+",&made);
+ 		if (!n) {fclose(o); return false;}
+ 		bool whole = copy_whole(o,n);
+ 		fclose(o);
+ 		if (fclose(n) != 0) whole = false;
+ 		if (!whole) {
+-			remove_part_of_copy(overlaydir,newname);
++			remove_part_of_copy(made);
+ 			DOS_SetError(DOSERR_ACCESS_DENIED);
+ 			return false;
+ 		}
+--- a/src/dos/drives.h
++++ b/src/dos/drives.h
+@@ -1319,7 +1319,7 @@
+ 	bool FileStat(const char* name, FileStat_Block * const stat_block) override;
+ 	void EmptyCache(void) override;
+ 
+-	FILE* create_file_in_overlay(const char* dos_filename, char const* mode);
++	FILE* create_file_in_overlay(const char* dos_filename, char const* mode, std::string* made = NULL);
+ 	Bits UnMount(void) override;
+ 	bool TestDir(const char * dir) override;
+ 	bool RemoveDir(const char * dir) override;
