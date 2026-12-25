@@ -1,0 +1,84 @@
+Subject: midi: the built-in synthesizer rests when nothing plays
+
+From the first MIDI message on, which can be a game only looking whether there is a synthesizer, FluidSynth made sound for
+as long as DOSBox-X ran, with its reverb and chorus, silent or not. After 5 seconds of silence with no note held it now
+rests until the next message. Messages it does nothing with, such as the MIDI clock, don't wake it.
+
+--- a/src/gui/midi_synth.h
++++ b/src/gui/midi_synth.h
+@@ -37,6 +37,33 @@
+ static int synthsamplerate = 0;
+ static uint8_t master_volume = 128;
+ 
++/* wine-pogue: how many samples in a row were silent, and whether the synthesizer rests since: after 5 seconds of silence
++   with no note held it isn't asked for more, until the next message */
++static unsigned int synth_silent = 0;
++static bool synth_resting = false;
++
++static void synth_Wake(void) {
++	synth_silent = 0;
++	synth_resting = false;
++	synthchan->Enable(true);
++}
++
++/* counts the silence in what was just made, and returns whether to rest now */
++static bool synth_SilentLongEnough(Bitu len) {
++	const int16_t *samples = (const int16_t *)MixTemp;
++
++	for (Bitu i=0;i < (len*2);i++) {
++		if (samples[i] < -2 || samples[i] > 2) { /* (its dither is 1) */
++			synth_silent = 0;
++			return false;
++		}
++	}
++	synth_silent += (unsigned int)len;
++	if (synth_silent < (unsigned int)synthsamplerate * 5u) return false;
++	synth_silent = 0;
++	return fluid_synth_get_active_voice_count(synth_soft) == 0;
++}
++
+ static void synth_log(int level,
+ #if !defined (FLUIDSYNTH_VERSION_MAJOR) || FLUIDSYNTH_VERSION_MAJOR >= 2 // Let version 2.x be the default
+                       const
+@@ -64,12 +91,17 @@
+ static void synth_CallBack(Bitu len) {
+ 	if (synth_soft != NULL) {
+ 		fluid_synth_write_s16(synth_soft, (int)len, MixTemp, 0, 2, MixTemp, 1, 2);
++		const bool rest = synth_SilentLongEnough(len);
+ 		if (master_volume < 128) {
+ 			for (unsigned int i=0;i < (len*2);i++) {
+ 				((int16_t*)MixTemp)[i] = (int16_t)(((((int16_t*)MixTemp)[i]) * master_volume) >> 7);
+ 			}
+ 		}
+ 		synthchan->AddSamples_s16(len,(int16_t *)MixTemp);
++		if (rest) {
++			synth_resting = true;
++			synthchan->Enable(false);
++		}
+ 	}
+ }
+ 
+@@ -287,6 +319,8 @@
+ 		master_volume = 128;
+ 		synthchan = MIXER_AddChannel(synth_CallBack, (unsigned int)synthsamplerate, "SYNTH");
+ 		synthchan->Enable(false);
++		synth_silent = 0;
++		synth_resting = false;
+ 		isOpen = true;
+ 		return true;
+ 	};
+@@ -306,11 +340,13 @@
+ 	};
+ 
+ 	void PlayMsg(uint8_t *msg) override {
+-		synthchan->Enable(true);
++		/* (the clock, active sensing and the like, which PlayEvent does nothing with, don't wake it) */
++		if (*msg < 0xf8 || *msg == 0xff) synth_Wake();
+ 		PlayEvent(msg, MIDI_evt_len[*msg]);
+ 	};
+ 
+ 	void PlaySysex(uint8_t *sysex, Bitu len) override {
++		if (synth_resting) synth_Wake();
+ 		PlayEvent(sysex, len);
+ 	};
+ 

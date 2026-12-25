@@ -34,6 +34,16 @@ chessboard() {
     check "$shader: the pixels are equally large" [ $? = 0 ]
 }
 
+# a note, 17 seconds with nothing but three ticks of the MIDI clock, and the note again, through the MPU-401's port
+music() {
+    mkdir -p "$work/music/c"
+    printf '\xba\x31\x03\xb0\x3f\xee\xbe\x2c\x01\xac\x08\xc0\x74\x1d\x30\xe4\x89\xc3\x31\xc0\xcd\x1a\x01\xd3\xf4\x31\xc0\xcd\x1a\x39\xda\x78\xf7\xb9\x03\x00\xba\x30\x03\xf3\x6e\xeb\xde\xc3\x01\xc0\x00\x00\x09\x90\x3c\x7f\x09\x80\x3c\x00\xb6\xf8\xf8\xf8\x82\x90\x3c\x7f\x09\x80\x3c\x00\x09\xb0\x7b\x00\x00' > "$work/music/c/NOTE.COM"
+    printf '%s\n' '[sdl]' output=surface showmenu=false '[dosbox]' 'quit warning=false' '[mixer]' rate=48000 '[midi]' mpu401=intelligent \
+        mididevice=synth midiconfig="$soundfont" '[autoexec]' "mount c $work/music/c" c: NOTE.COM exit > "$work/music/run.conf"
+    SOUND=disk SDL_DISKAUDIOFILE=$work/music/sound.raw hidden "$box/bin/dosbox-x" -conf "$work/music/run.conf" -fastlaunch > "$work/music/log.txt" 2>&1
+    check "the synthesizer plays, rests and plays again" python3 -I tests/sound.py "$work/music/sound.raw" 48000
+}
+
 for arch; do
     box=$PWD/dist/$arch/dosbox-x work=$PWD/build/tests/$arch
     [ -x "$box/bin/dosbox-x" ] || { bad "not built"; continue; }
@@ -84,7 +94,7 @@ T
     if [ "$arch" = x86_64 ]; then
         mkdir -p "$work/parts"
         printf '\xb8\x13\x00\xcd\x10\xb8\x00\xa0\x8e\xc0\x31\xff\x89\xf8\x31\xd2\xbb\x40\x01\xf7\xf3\x31\xd0\x24\x01\xf6\xd8\x24\x0f\xaa\x81\xff\x00\xfa\x72\xe8\xeb\xfe' > "$work/c/CHESS.COM"
-        for part in 'chessboard pixel_perfect' 'chessboard pixel_perfect-scanlines'; do
+        for part in 'chessboard pixel_perfect' 'chessboard pixel_perfect-scanlines' music; do
             $part > "$work/parts/$part" 2>&1 &
         done
         hidden bash -c '
