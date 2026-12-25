@@ -20,6 +20,10 @@ for arch; do
     check "FEATURES" grep -qx 'embed keys nt' "$box/FEATURES"
     check "libraries are looked for only where the system has them" bash -c '! readelf -dW "$1" | grep -E "RPATH|RUNPATH"' _ "$box/bin/dosbox-x"
 
+    # a file whose name and folder are 420 characters together
+    long=$(printf 'long%.0s' {1..35})
+    mkdir -p "$work/$long/$long"; echo long > "$work/$long/$long/$long.txt"
+
     # what DOS sees goes into files on its drive C
     if [ "$arch" = x86_64 ]; then root=$work soundfont=$box/soundfonts/GeneralUser-GS.sf2
     else root=/work soundfont=/dosbox-x/soundfonts/GeneralUser-GS.sf2; fi
@@ -39,10 +43,12 @@ midiconfig=$soundfont
 sbtype=sb16
 [autoexec]
 mount c $root/c
+mount d $root/$long/$long
 c:
 ver > ver.txt
 set > set.txt
 dir z:\\ /s /b > z.txt
+dir d: > d.txt
 echo done > done.txt
 T
     {
@@ -70,6 +76,7 @@ T
     for each in DOS4GW.EXE DOS32A.EXE DELTREE.EXE IMGMAKE.COM IMGMOUNT.COM BOOT.COM CHOICE.COM README.TXT; do
         check "drive Z has $each" grep -qi "^$each" "$work/c/Z.TXT"
     done
+    check "a file with a long name in a folder with a long one" grep -qi 'LONG.*TXT' "$work/c/D.TXT"
     check "FluidSynth and its sounds" grep -qi 'fluidsynth\|MIDI.*synth' "$log"
     if [ "$arch" = x86_64 ]; then
         check "the picture's shader" bash -c 'grep -q "Loaded GLSL shader" "$1" && ! grep -iE "shader.*(error|fail|not found|unable)" "$1"' _ "$log"

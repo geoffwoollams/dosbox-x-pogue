@@ -1,0 +1,192 @@
+Subject: drives: folders and files with long names
+
+A folder can be mounted whose path is together with the name of a file in it longer than 255 characters. The overlay and
+archives have room for such names too, and leave out what is too long for the rest of DOSBox-X, or lies too deep.
+
+The description of a drive, with the path of its folder or image, ends where its room ends.
+
+A file with stored attributes in an overlay is listed with its own size and time, not those of its attributes.
+
+--- a/src/dos/drive_fat.cpp
++++ b/src/dos/drive_fat.cpp
+@@ -2040,8 +2040,7 @@
+ 				memset(fatSectBuffer,0,1024);
+ 				curFatSect = 0xffffffff;
+ 
+-				strcpy(info, "fatDrive ");
+-				strcat(info, wpcolon&&strlen(sysFilename)>1&&sysFilename[0]==':'?sysFilename+1:sysFilename);
++				snprintf(info, sizeof(info), "fatDrive %s", wpcolon&&strlen(sysFilename)>1&&sysFilename[0]==':'?sysFilename+1:sysFilename);
+ 
+ 				/* NTS: Real MS-DOS behavior is that an unformatted partition is inaccessible but INT 21h AX=440Dh CX=0x0860 (Get Device Parameters)
+ 				 *      has a ready-made BPB for use in formatting the partition. FORMAT.COM then formats the filesystem based on the MS-DOS kernel's
+@@ -2592,8 +2591,7 @@
+ 	memset(fatSectBuffer,0,1024);
+ 	curFatSect = 0xffffffff;
+ 
+-	strcpy(info, "fatDrive ");
+-	strcat(info, wpcolon&&strlen(sysFilename)>1&&sysFilename[0]==':'?sysFilename+1:sysFilename);
++	snprintf(info, sizeof(info), "fatDrive %s", wpcolon&&strlen(sysFilename)>1&&sysFilename[0]==':'?sysFilename+1:sysFilename);
+ }
+ 
+ #ifdef _MSC_VER
+--- a/src/dos/drive_iso.cpp
++++ b/src/dos/drive_iso.cpp
+@@ -1119,16 +1119,14 @@
+ 
+ 	if (!error) {
+ 		if (loadImage()) {
+-			strcpy(info, "isoDrive ");
+-			strcat(info, fileName);
++			snprintf(info, sizeof(info), "isoDrive %s", fileName);
+ 			this->driveLetter = driveLetter;
+ 			this->mediaid = mediaid;
+ 			char buffer[32] = { 0 };
+ 			if (!MSCDEX_GetVolumeName(subUnit, buffer)) strcpy(buffer, "");
+ 			Set_Label(buffer,discLabel,true);
+ 		} else if (CDROM_IsAudioOnly(cdrom)) { //Audio only cdrom
+-			strcpy(info, "isoDrive ");
+-			strcat(info, fileName);
++			snprintf(info, sizeof(info), "isoDrive %s", fileName);
+ 			this->driveLetter = driveLetter;
+ 			this->mediaid = mediaid;
+ 			char buffer[32] = { 0 };
+@@ -1137,8 +1135,7 @@
+ 		} else if (dos_kernel_disabled) {
+ 			//If we don't recognize the filesystem or disc and the guest OS is running,
+ 			//it's not our job to reject CDs. Maybe the guest OS might recognize it anyway.
+-			strcpy(info, "isoDrive ");
+-			strcat(info, fileName);
++			snprintf(info, sizeof(info), "isoDrive %s", fileName);
+ 			this->driveLetter = driveLetter;
+ 			this->mediaid = mediaid;
+ 			char buffer[32] = { 0 };
+@@ -1167,8 +1164,7 @@
+ 
+ void isoDrive::setFileName(const char* fileName) {
+ 	safe_strncpy(this->fileName, fileName, CROSS_LEN);
+-	strcpy(info, "isoDrive ");
+-	strcat(info, fileName);
++	snprintf(info, sizeof(info), "isoDrive %s", fileName);
+ }
+ 
+ /* because of the way this ties into IDE emulation through MSCDEX emulation, this must stay */
+--- a/src/dos/drive_local.cpp
++++ b/src/dos/drive_local.cpp
+@@ -1926,7 +1926,7 @@
+ 
+ 	char * dir_ent, *ldir_ent;
+ 	ht_stat_t stat_block, special_stat_block;
+-	char full_name[CROSS_LEN], lfull_name[LFN_NAMELENGTH+1];
++	char full_name[CROSS_LEN];
+ 	char dir_entcopy[CROSS_LEN], ldir_entcopy[CROSS_LEN];
+ 
+ 	uint8_t srch_attr;char srch_pattern[LFN_NAMELENGTH+1];
+@@ -1946,10 +1946,8 @@
+ 	if(!WildFileCmp(dir_ent,srch_pattern)&&!LWildFileCmp(ldir_ent,srch_pattern)) goto again;
+ 
+ 	strcpy(full_name,lfn_filefind_handle>=LFN_FILEFIND_MAX?srchInfo[id].srch_dir:(ldir[lfn_filefind_handle]!=""?ldir[lfn_filefind_handle].c_str():"\\"));
+-	strcpy(lfull_name,full_name);
+ 
+ 	strcat(full_name,dir_ent);
+-	strcat(lfull_name,ldir_ent);
+ 
+ 	//GetExpandName might indirectly destroy dir_ent (by caching in a new directory 
+ 	//and due to its design dir_ent might be lost.)
+@@ -2845,7 +2843,7 @@
+ 
+ localDrive::localDrive(const char * startdir,uint16_t _bytes_sector,uint8_t _sectors_cluster,uint16_t _total_clusters,uint16_t _free_clusters,uint8_t _mediaid, std::vector<std::string> &options) : special_prefix_local(prefix_local.c_str()) {
+ 	strcpy(basedir,startdir);
+-	sprintf(info,"local directory %s",startdir);
++	snprintf(info,sizeof(info),"local directory %s",startdir);
+ 	allocation.bytes_sector=_bytes_sector;
+ 	allocation.sectors_cluster=_sectors_cluster;
+ 	allocation.total_clusters=_total_clusters;
+@@ -3323,8 +3321,7 @@
+ {
+ 	// Init mscdex
+ 	error = MSCDEX_AddDrive(driveLetter,startdir,subUnit);
+-	strcpy(info, "CDRom ");
+-	strcat(info, startdir);
++	snprintf(info, sizeof(info), "CDRom %s", startdir);
+ 	// Get Volume Label
+ 	char name[32];
+ 	if (MSCDEX_GetVolumeName(subUnit,name)) dirCache.SetLabel(name,true,true);
+--- a/src/dos/drive_overlay.cpp
++++ b/src/dos/drive_overlay.cpp
+@@ -877,6 +877,9 @@
+ 			if( ll >2 && testi[ll-1] == '.' && testi[ll-2] == CROSS_FILESPLIT) continue; 
+ 			if( ll >3 && testi[ll-1] == '.' && testi[ll-2] == '.' && testi[ll-3] == CROSS_FILESPLIT) continue;
+ 
++			/* wine-pogue: deeper than a path can be long, as with a link to a folder above it */
++			if (strlen(overlaydir) + ll + 2 > CROSS_LEN || (*(i+1)).length() + 2 > CROSS_LEN) continue;
++
+ #if OVERLAY_DIR
+ 			char tdir[CROSS_LEN],sdir[CROSS_LEN];
+ 			strcpy(tdir,(*i).c_str());
+@@ -1040,7 +1043,7 @@
+ bool Overlay_Drive::FindNext(DOS_DTA & dta) {
+ 	char * dir_ent, *ldir_ent;
+ 	ht_stat_t stat_block;
+-	char full_name[CROSS_LEN], lfull_name[LFN_NAMELENGTH+1];
++	char full_name[CROSS_LEN], lfull_name[CROSS_LEN+LFN_NAMELENGTH+1];
+ 	char dir_entcopy[CROSS_LEN], ldir_entcopy[CROSS_LEN];
+ 
+ 	uint8_t srch_attr;char srch_pattern[LFN_NAMELENGTH+1];
+@@ -1065,6 +1068,8 @@
+ 
+ 	strcat(full_name,dir_ent);
+     strcat(lfull_name,ldir_ent);
++	/* wine-pogue: too long a path for this, in either of the folders */
++	if (strlen(lfull_name) >= CROSS_LEN || strlen(overlaydir) + strlen(lfull_name) - strlen(basedir) >= CROSS_LEN) goto again;
+ 	
+ 	//GetExpandName might indirectly destroy dir_ent (by caching in a new directory 
+ 	//and due to its design dir_ent might be lost.)
+@@ -1127,8 +1132,9 @@
+ 	if (!isdir) find_attr|=DOS_ATTR_ARCHIVE;
+ 	if(!(stat_block.st_mode & S_IWUSR)) find_attr|=DOS_ATTR_READ_ONLY;
+     std::string fname = create_filename_of_special_operation(host_name, "ATR");
+-    if (ht_stat(fname.c_str(),&stat_block)==0) {
+-        unsigned int len = stat_block.st_size;
++    ht_stat_t special_stat_block; /* wine-pogue: not stat_block, which has the file's size and time */
++    if (ht_stat(fname.c_str(),&special_stat_block)==0) {
++        unsigned int len = special_stat_block.st_size;
+         if (len & 1) {
+             if (isdir)
+                 find_attr|=DOS_ATTR_ARCHIVE;
+--- a/src/dos/drive_physfs.cpp
++++ b/src/dos/drive_physfs.cpp
+@@ -379,7 +379,7 @@
+ }
+ 
+ const char *physfsDrive::GetInfo() {
+-	sprintf(info,"PhysFS directory %s", mountarc.c_str());
++	snprintf(info,sizeof(info),"PhysFS directory %s", mountarc.c_str());
+ 	return info;
+ }
+ 
+@@ -617,7 +617,7 @@
+ 
+ bool physfsDrive::FindNext(DOS_DTA & dta) {
+ 	char * dir_ent, *ldir_ent;
+-	char full_name[CROSS_LEN], lfull_name[LFN_NAMELENGTH+1];
++	char full_name[CROSS_LEN], lfull_name[CROSS_LEN+LFN_NAMELENGTH+1];
+ 
+ 	uint8_t srch_attr;char srch_pattern[LFN_NAMELENGTH+1];
+ 	uint8_t find_attr;
+@@ -639,6 +639,7 @@
+ 	strcpy(full_name,lfn_filefind_handle>=LFN_FILEFIND_MAX?srchInfo[id].srch_dir:ldir[lfn_filefind_handle].c_str());
+ 	strcpy(lfull_name,full_name);
+ 
++	if (strlen(ldir_ent) > LFN_NAMELENGTH || strlen(lfull_name) + strlen(ldir_ent) >= CROSS_LEN) goto again; // wine-pogue: too long
+ 	strcat(full_name,dir_ent);
+     strcat(lfull_name,ldir_ent);
+ 
+@@ -893,7 +894,7 @@
+ }
+ 
+ const char *physfscdromDrive::GetInfo() {
+-	sprintf(info,"PhysFS CDRom %s", mountarc.c_str());
++	snprintf(info,sizeof(info),"PhysFS CDRom %s", mountarc.c_str());
+ 	return info;
+ }
+ 
