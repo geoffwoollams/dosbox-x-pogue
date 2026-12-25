@@ -1,0 +1,263 @@
+Subject: save states, overlays, archives: a full disk keeps what was there
+
+A save state was removed before its successor was written, so a full disk left neither. It is now written beside the old one
+and takes its place when it is whole. The files flagged to go with it are saved only then.
+
+An overlay that can't hold the whole copy of a file no longer hides the original with the part, or marks it as deleted, and
+reading from a damaged archive, or writing to a full disk beside one, is an error instead of 65535 bytes.
+
+A save state whose memory has another size than it says is refused.
+
+--- a/src/dos/drive_overlay.cpp
++++ b/src/dos/drive_overlay.cpp
+@@ -453,6 +453,29 @@
+ #endif
+ 
+ #if !defined(OSFREE)
++/* wine-pogue: the rest of one file into another, and whether all of it is there */
++static bool copy_whole(FILE *from, FILE *to) {
++	char buffer[BUFSIZ];
++	size_t s;
++	while ( (s = fread(buffer,1,BUFSIZ,from)) != 0 ) if (fwrite(buffer, 1, s, to) != s) return false;
++	return !ferror(from) && fflush(to) == 0;
++}
++
++/* wine-pogue: part of a file in the overlay would hide the whole one below it */
++static void remove_part_of_copy(const char *overlaydir, const char *dos_filename) {
++	char name[CROSS_LEN];
++	snprintf(name, sizeof(name), "%s%s", overlaydir, dos_filename);
++	CROSS_FILENAME(name);
++	const host_cnv_char_t* host_name = CodePageGuestToHost(name);
++#ifdef host_cnv_use_wchar
++	if (host_name != NULL) _wunlink(host_name);
++#else
++	if (host_name == NULL || unlink(host_name) != 0) unlink(name);
++#endif
++}
++#endif
++
++#if !defined(OSFREE)
+ bool OverlayFile::create_copy() {
+ 	//test if open/valid/etc
+ 	//ensure file position
+@@ -462,18 +485,26 @@
+ 	fseek(lhandle,0L,SEEK_SET);
+ 	
+ 	FILE* newhandle = NULL;
++	const char* overlaydir = NULL;
+ 	uint8_t drive_set = GetDrive();
+ 	if (drive_set != 0xff && drive_set < DOS_DRIVES && Drives[drive_set]){
+ 		Overlay_Drive* od = dynamic_cast<Overlay_Drive*>(Drives[drive_set]);
+ 		if (od) {
+ 			newhandle = od->create_file_in_overlay(GetName(),"wb+"); //todo check wb+
++			overlaydir = od->getOverlaydir();
+ 		}
+ 	}
+  
+-	if (!newhandle) return false;
+-	char buffer[BUFSIZ];
+-	size_t s;
+-	while ( (s = fread(buffer,1,BUFSIZ,lhandle)) != 0 ) fwrite(buffer, 1, s, newhandle);
++	if (!newhandle || !copy_whole(lhandle,newhandle)) {
++		if (newhandle) {
++			fclose(newhandle);
++			remove_part_of_copy(overlaydir,GetName());
++		}
++		clearerr(lhandle);
++		fseek(lhandle,location_in_old_file,SEEK_SET);
++		DOS_SetError(DOSERR_ACCESS_DENIED);
++		return false;
++	}
+ 	fclose(lhandle);
+ 	//Set copied file handle to position of the old one 
+ 	fseek(newhandle,location_in_old_file,SEEK_SET);
+@@ -1383,24 +1414,17 @@
+ 			if (host_name!=NULL) layfile=_wfopen(host_name,_HT("wb"));
+ #endif
+ 			if (layfile==NULL) layfile=fopen_wrap(overlayname,"wb");
+-			int numr,numw;
+-			char buffer[1000];
+-			while(feof(hand)==0) {
+-				if((numr=(int)fread(buffer,1,1000,hand))!=1000){
+-					if(ferror(hand)!=0){
+-						fclose(hand);
+-						fclose(layfile);
+-						return false;
+-					} else if(feof(hand)!=0) { }
+-				}
+-				if((numw=(int)fwrite(buffer,1,numr,layfile))!=numr){
+-						fclose(hand);
+-						fclose(layfile);
+-						return false;
+-				}
++			if (layfile==NULL) {
++				fclose(hand);
++				return false;
+ 			}
++			bool whole = copy_whole(hand,layfile);
+ 			fclose(hand);
+-			fclose(layfile);
++			if (fclose(layfile)!=0) whole = false;
++			if (!whole) {
++				if (unlink(overtmpname)!=0) unlink(overlayname);
++				return false;
++			}
+ 			created=true;
+ 		}
+ 	}
+@@ -2041,10 +2065,14 @@
+ 		if (!o) return false;
+ 		FILE* n = create_file_in_overlay(newname,"wb+");
+ 		if (!n) {fclose(o); return false;}
+-		char buffer[BUFSIZ];
+-		size_t s;
+-		while ( (s = fread(buffer,1,BUFSIZ,o)) ) fwrite(buffer, 1, s, n);
+-		fclose(o); fclose(n);
++		bool whole = copy_whole(o,n);
++		fclose(o);
++		if (fclose(n) != 0) whole = false;
++		if (!whole) {
++			remove_part_of_copy(overlaydir,newname);
++			DOS_SetError(DOSERR_ACCESS_DENIED);
++			return false;
++		}
+ 
+ 		//File copied.
+ 		//Mark old file as deleted
+--- a/src/dos/drive_physfs.cpp
++++ b/src/dos/drive_physfs.cpp
+@@ -711,6 +711,11 @@
+ 	last_action=READ;
+     const PHYSFS_sint64 mysize = PHYSFS_readBytes(fhandle, data, *size);
+ 	//LOG_MSG("Read %i bytes (wanted %i) at %i of %s (%s)",(int)mysize,(int)*size,(int)PHYSFS_tell(fhandle),name,PHYSFS_getLastError());
++	if (mysize < 0) { // wine-pogue: a damaged archive
++		*size = 0;
++		DOS_SetError(DOSERR_ACCESS_DENIED);
++		return false;
++	}
+ 	*size = (uint16_t)mysize;
+ 	return true;
+ }
+@@ -737,6 +742,11 @@
+ 	} else {
+ 		PHYSFS_sint64 mysize = PHYSFS_writeBytes(fhandle, data, *size);
+ 		//LOG_MSG("Wrote %i bytes (wanted %i) at %i of %s (%s)",(int)mysize,(int)*size,(int)PHYSFS_tell(fhandle),name,PHYSFS_getLastError());
++		if (mysize < 0) { // wine-pogue: the disk is full, say
++			*size = 0;
++			DOS_SetError(DOSERR_ACCESS_DENIED);
++			return false;
++		}
+ 		*size = (uint16_t)mysize;
+ 		return true;
+ 	}
+--- a/src/hardware/memory.cpp
++++ b/src/hardware/memory.cpp
+@@ -2915,7 +2915,14 @@
+ 
+ 
+ 		// - near-pure data
++		const auto memory_before = memory;
+ 		READ_POD( &memory, memory );
++		/* wine-pogue: a state of another size, which was refused before unless the file isn't what it says */
++		if (memory.pages != memory_before.pages) {
++			memory = memory_before;
++			stream.setstate(std::ios::failbit);
++			return;
++		}
+ 
+ 		// - static 'new' ptr
+ 		READ_POD_SIZE( MemBase, memory.pages*4096 );
+@@ -2943,7 +2950,7 @@
+ 
+ 
+ 		for( unsigned int lcv=0; lcv<memory.pages; lcv++ ) {
+-			if( pagehandler_idx[lcv] != 0xff )
++			if( pagehandler_idx[lcv] < sizeof(Memory_PageHandler_table) / sizeof(void *) )
+ 				memory.phandlers[lcv] = (PageHandler *) Memory_PageHandler_table[ pagehandler_idx[lcv] ];
+ 			else if ( lcv >= 0xa0 && lcv <= 0xff)
+ 				{ /* VGA and BIOS emulation does not handle this right, yet */ }
+--- a/src/misc/savestates.cpp
++++ b/src/misc/savestates.cpp
+@@ -54,7 +54,7 @@
+ void refresh_slots(void);
+ void GFX_LosingFocus(void), GFX_ReleaseMouse(void), MAPPER_ReleaseAllKeys(void), resetFontSize(void);
+ bool systemmessagebox(char const * aTitle, char const * aMessage, char const * aDialogType, char const * aIconType, int aDefaultButton);
+-extern std::string working_dir;
++extern std::string working_dir;
+ 
+ namespace
+ {
+@@ -467,17 +467,17 @@
+ 	std::string path;
+ 	bool Get_Custom_SaveDir(std::string& savedir);
+ 	if(!Get_Custom_SaveDir(path)) {
+-        path = working_dir + CROSS_FILESPLIT + "save";
+-        Cross::CreateDir(path);
++        path = working_dir + CROSS_FILESPLIT + "save";
++        Cross::CreateDir(path);
+     }
+-    path += CROSS_FILESPLIT;
++    path += CROSS_FILESPLIT;
+ 
+-	std::string temp, save2;
++	std::string temp, save_new;
+ 	std::stringstream slotname;
+ 	slotname << slot+1;
+ 	temp=path;
+ 	std::string save=use_save_file&&savefilename.size()?savefilename:temp+slotname.str()+".sav";
+-    LOG_MSG("Saving state to slot: %d (%s)", (int)slot + 1, save.c_str());
++    LOG_MSG("Saving state to slot: %d (%s)", (int)slot + 1, save.c_str());
+ 
+ 	zipFile zf;
+ 	{
+@@ -488,8 +488,10 @@
+ #else
+ 		fill_fopen64_filefunc(&ffunc);
+ #endif
+-		remove(save.c_str());
+-		zf = zipOpen2_64(save.c_str(),APPEND_STATUS_CREATE,&global_comment,&ffunc);
++		/* wine-pogue: the state before it stays until this one is whole */
++		save_new = save + ".tmp";
++		remove(save_new.c_str());
++		zf = zipOpen2_64(save_new.c_str(),APPEND_STATUS_CREATE,&global_comment,&ffunc);
+ 	}
+ 	if (zf == NULL) { save_err = true; goto done; }
+ 
+@@ -565,9 +567,14 @@
+ 	if (zf != NULL) {
+ 		errclose = zipClose(zf,NULL);
+ 		if (errclose != ZIP_OK) save_err = true;
++#if defined(WIN32)
++		if (!save_err) remove(save.c_str());
++#endif
++		if (!save_err && rename(save_new.c_str(), save.c_str()) != 0) save_err = true;
++		if (save_err) remove(save_new.c_str());
+ 	}
+ 
+-	if (!dos_kernel_disabled) flagged_backup((char *)save.c_str());
++	if (!save_err && !dos_kernel_disabled) flagged_backup((char *)save.c_str());
+ 
+ 	if (save_err)
+ 		notifyError(MSG_Get("SAVE_FAILED"));
+@@ -609,9 +616,9 @@
+ 	int err;
+ 	bool Get_Custom_SaveDir(std::string& savedir);
+ 	if(!Get_Custom_SaveDir(path)) {
+-        path = working_dir + CROSS_FILESPLIT + "save";
+-    }
+-    path += CROSS_FILESPLIT;
++        path = working_dir + CROSS_FILESPLIT + "save";
++    }
++    path += CROSS_FILESPLIT;
+ 
+ 	std::string temp;
+ 	temp = path;
+@@ -627,7 +634,7 @@
+ 		return;
+ 	}
+ 	check_slot.close();
+-    LOG_MSG("Loading state from slot: %d (%s)", (int)slot + 1, save.c_str());
++    LOG_MSG("Loading state from slot: %d (%s)", (int)slot + 1, save.c_str());
+ 
+ 	unz_file_info64 file_info;
+ 	unzFile zf;

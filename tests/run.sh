@@ -1,6 +1,7 @@
 #!/bin/bash
 # Starts the built DOSBox-X on a desktop nobody sees, without a game: what is in its folder, what DOS says, drive Z, the CRT
-# picture, MIDI music, IPX, a serial link and disk images. aarch64 runs in qemu, without a picture.
+# picture, MIDI music, IPX and a serial link, disk images, and the pause and end in another program's window. aarch64 runs in
+# qemu, without a picture.
 # usage: tests/run.sh [x86_64] [aarch64]    both, unless one is named, after scripts/build.sh. Leaves its files in build/tests/
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -32,6 +33,12 @@ chessboard() {
         done
         kill $pid; wait $pid; [ -n "$right" ]' _ "$box" "$work" "$shader" $dark > "$work/$shader.txt" 2>&1
     check "$shader: the pixels are equally large" [ $? = 0 ]
+}
+
+embedded() {
+    mkdir -p "$work/embedded"
+    hidden python3 -I tests/embedded.py "$work/embedded" "$box/bin/dosbox-x" > "$work/embedded/log.txt" 2>&1
+    check "in another program's window: pause, save states, quit, and a full disk" [ $? = 0 ]
 }
 
 # a note, 17 seconds with nothing but three ticks of the MIDI clock, and the note again, through the MPU-401's port
@@ -123,7 +130,7 @@ T
     if [ "$arch" = x86_64 ]; then
         mkdir -p "$work/parts"
         printf '\xb8\x13\x00\xcd\x10\xb8\x00\xa0\x8e\xc0\x31\xff\x89\xf8\x31\xd2\xbb\x40\x01\xf7\xf3\x31\xd0\x24\x01\xf6\xd8\x24\x0f\xaa\x81\xff\x00\xfa\x72\xe8\xeb\xfe' > "$work/c/CHESS.COM"
-        for part in 'chessboard pixel_perfect' 'chessboard pixel_perfect-scanlines' music network images; do
+        for part in 'chessboard pixel_perfect' 'chessboard pixel_perfect-scanlines' embedded music network images; do
             $part > "$work/parts/$part" 2>&1 &
         done
         hidden bash -c '
