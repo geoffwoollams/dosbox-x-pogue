@@ -65,6 +65,9 @@ try:
     until("the IPX server's answer", joined)
     if len(got) != 30 or got[:4] != join[:4] or got[5] != 0:
         sys.exit(f"the IPX server answered {got.hex()}")
+    line.settimeout(0.5)
+    while answer():
+        pass # to the times it asked before
     for size in range(30):
         line.send(join[:size])
         time.sleep(0.02)
@@ -72,8 +75,8 @@ try:
     if got := answer():
         sys.exit(f"the IPX server took a packet that is too short for one, and answered {got.hex()}")
 
-    for call in 1, 2:
-        caller, _ = start(f"caller{call}", f"nullmodem sock:1 server:127.0.0.1 port:{SERIAL}", "false")
+    for call, address in (1, "127.0.0.1"), (2, "localhost"):
+        caller, _ = start(f"caller{call}", f"nullmodem sock:1 server:{address} port:{SERIAL}", "false")
         try:
             until(f"call {call} is taken", lambda: log.read_text(errors="replace").count("has connected") == call)
             time.sleep(1)

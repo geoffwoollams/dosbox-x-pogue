@@ -1,0 +1,29 @@
+Subject: serial: "localhost" is this computer with IPv6 too. NE2000: reads end with the card's memory
+
+--- a/src/hardware/ne2000.cpp
++++ b/src/hardware/ne2000.cpp
+@@ -452,6 +452,13 @@
+   if ((io_len == 2) && (address & 0x1)) 
+     BX_PANIC(("unaligned chipmem word read"));
+ 
++  /* wine-pogue: a read across the end of either memory gets what is there */
++  if (io_len > 1 && ((address <= 31 && address + io_len > 32) || (address < BX_NE2K_MEMEND && address + io_len > BX_NE2K_MEMEND))) {
++    for (unsigned int i = 0; i < io_len; i++)
++      retval |= (chipmem_read(address + i, 1) & 0xffu) << (8u * i);
++    return (retval);
++  }
++
+   // ROM'd MAC address
+   if (/*(address >=0) && */address <= 31) {
+     retval = BX_NE2K_THIS s.macaddr[address];
+--- a/src/hardware/serialport/nullmodem.cpp
++++ b/src/hardware/serialport/nullmodem.cpp
+@@ -267,7 +267,7 @@
+ 
+     /* FIXME: It would be nice if the SDL net library had a bind() call to bind only to a specific interface.
+      *        Or maybe it does... what am I missing? */
+-    if (!nonlocal && strcmp((char*)peeripbuf,"127.0.0.1") != 0) {
++    if (!nonlocal && strcmp((char*)peeripbuf,"127.0.0.1") != 0 && strcmp((char*)peeripbuf,"::1") != 0) {
+         LOG_MSG("Serial%d: Non-localhost client (%s) dropped by nonlocal:0 policy. To accept connections from network, set nonlocal:1",(int)COMNUMBER,peeripbuf);
+         delete clientsocket;
+         clientsocket = NULL;
