@@ -1,0 +1,62 @@
+Subject: sdlmain: a paused game rests, also with a controller connected
+
+The in-game menu's pause waits up to 100 ms for an event, but SDL looks for one every millisecond while a controller is
+connected, so a paused game woke the processor a thousand times a second. While paused, SDL no longer reads the controllers
+by itself, and the pause reads them each time it wakes.
+
+DOSBox-X's own pause (the Pause key) slept 100 ms and then took a single event. With the mouse moving, the key that ends the
+pause waited behind all of its movements, and with nothing new the last event was handled again. It now waits for events in
+the same way, and takes each as it comes.
+
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -1828,9 +1828,27 @@
+     mainMenu.get_item("mapper_pauseints").check(pausewithinterrupts_enable).refresh_item(mainMenu);
+ }
+ 
++#if defined(C_SDL2)
++/* wine-pogue: while paused, SDL doesn't read the controllers by itself: with one connected its waiting for an event is
++   looking for one every millisecond. PauseWaitEvent reads them instead, each time it is called. */
++struct PauseControllers {
++    PauseControllers() { SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0"); }
++    ~PauseControllers() { SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "1"); }
++};
++
++/* waits for an event, at most 100 ms, in which SDL reads the rect file too; false if there was none */
++static bool PauseWaitEvent(SDL_Event *event) {
++    SDL_JoystickUpdate();
++    return SDL_WaitEventTimeout(event, 100) != 0;
++}
++#endif
++
+ void PauseDOSBoxLoop(Bitu /*unused*/) {
+     bool paused = true;
+     SDL_Event event;
++#if defined(C_SDL2)
++    PauseControllers pause_controllers;
++#endif
+ 
+     /* reflect in the menu that we're paused now */
+     mainMenu.get_item("mapper_pause").check(true).refresh_item(mainMenu);
+@@ -1867,7 +1885,7 @@
+         if (pogue_menu_pause) {
+             /* the menu's pause: woken every 100 ms, so SDL reads the rect file and sees the menu close */
+             if (!PogueMenuOpen() || PogueStatePending()) break;
+-            if (!SDL_WaitEventTimeout(&event, 100)) continue;
++            if (!PauseWaitEvent(&event)) continue;
+             /* the menu has the input: keys typed for the controller (Steam's desktop layout: Enter, Escape, Space,
+              * the arrows) reach this window in gamescope, where the menu never takes the keyboard focus, and must
+              * not end the pause (Escape) or step a frame into DOSBox-X's own pause (Space) */
+@@ -1880,9 +1898,10 @@
+         SDL_PollEvent(&event);
+ #elif C_GAMELINK
+         // Keep GameLink ticking over.
+-        SDL_Delay(100);
+         OUTPUT_GAMELINK_Transfer();
+-        SDL_PollEvent(&event);
++        /* wine-pogue: every event as it comes. One each 100 ms, moving the mouse kept the key that ends the pause waiting,
++           and without a new one the last was handled again */
++        if (!PauseWaitEvent(&event)) continue;
+ #else
+         SDL_WaitEvent(&event);    // since we're not polling, cpu usage drops to 0.
+ #endif
