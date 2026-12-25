@@ -1,0 +1,53 @@
+Subject: qcow2: an image over one that can't be read is left alone
+
+What such an image doesn't hold itself was read as zeros, and written into it around what DOS wrote. It is now an error, for
+an image below that is missing or of another kind. What lies behind the end of a smaller image below is read as zeros.
+
+--- a/include/qcow2_disk.h
++++ b/include/qcow2_disk.h
+@@ -74,6 +74,7 @@
+ 	uint64_t refcount_mask;
+ 	uint64_t refcount_bits;
+ 	QCow2Image* backing_image;
++	bool backing_missing; /* wine-pogue: based on an image that can't be read */
+ 
+ 	static uint16_t host_read16(uint16_t buffer);
+ 
+--- a/src/ints/qcow2_disk.cpp
++++ b/src/ints/qcow2_disk.cpp
+@@ -63,7 +63,7 @@
+ 
+ 
+ //Public Constructor.
+-	QCow2Image::QCow2Image(QCow2Image::QCow2Header& qcow2Header, FILE *qcow2File, const char* imageName, uint32_t sectorSizeBytes) : file(qcow2File), header(qcow2Header), sector_size(sectorSizeBytes), backing_image(NULL)
++	QCow2Image::QCow2Image(QCow2Image::QCow2Header& qcow2Header, FILE *qcow2File, const char* imageName, uint32_t sectorSizeBytes) : file(qcow2File), header(qcow2Header), sector_size(sectorSizeBytes), backing_image(NULL), backing_missing(qcow2Header.backing_file_offset != 0 && qcow2Header.backing_file_size != 0)
+ 	{
+ 		cluster_mask = mask64(header.cluster_bits);
+ 		cluster_size = cluster_mask + 1;
+@@ -112,6 +112,7 @@
+ 					depth++;
+ 					backing_image = new QCow2Image(backing_header, backing_file, backing_file_name, sectorSizeBytes);
+ 					depth--;
++					backing_missing = backing_image->backing_missing;
+ 				} else {
+ 					fclose(backing_file);
+ 					LOG_MSG("Not a QCow2 backing image: %s", backing_file_name);
+@@ -160,7 +161,7 @@
+ //Public function to a write a sector.
+ 	uint8_t QCow2Image::write_sector(uint32_t sectnum, const uint8_t* data){
+ 		const uint64_t address = (uint64_t)sectnum * sector_size;
+-		if (address >= header.size){
++		if (address >= header.size || backing_missing){
+ 			return 0x05;
+ 		}
+ 		uint64_t l2_table_offset;
+@@ -379,7 +380,8 @@
+ 
+ //Read a sector not currently allocated in the image file.
+ 	inline uint8_t QCow2Image::read_unallocated_sector(uint32_t sectnum, uint8_t* data){
+-		if(backing_image == NULL){
++		if (backing_missing) return 0x05;
++		if(backing_image == NULL || (uint64_t)sectnum * sector_size >= backing_image->header.size){
+ 			std::fill(data, data+sector_size, 0);
+ 			return 0;
+ 		}

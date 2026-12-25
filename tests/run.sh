@@ -66,18 +66,21 @@ images() {
     { echo 63,,6 | sfdisk -q "$dir/disk.img" && mkfs.fat -F16 -s 4 --offset 63 -h 63 -g 16/63 "$dir/disk.img" 20128 &&
         qemu-img convert -O vpc -o subformat=fixed,force_size=on "$dir/disk.img" "$dir/fixed.vhd" &&
         qemu-img convert -O qcow2 -o cluster_size=256k "$dir/disk.img" "$dir/base.qcow2" &&
-        qemu-img create -f qcow2 -F qcow2 -b base.qcow2 -o cluster_size=4k "$dir/over.qcow2"; } > "$dir/made.txt" 2>&1
+        qemu-img create -f qcow2 -F qcow2 -b base.qcow2 -o cluster_size=4k "$dir/over.qcow2" &&
+        qemu-img create -f qcow2 -F raw -b disk.img "$dir/raw.qcow2" && head -c 128K "$dir/disk.img" > "$dir/start.img" &&
+        qemu-io -c "write -s $dir/start.img 0 128k" "$dir/raw.qcow2" && cp "$dir/raw.qcow2" "$dir/raw.before"; } > "$dir/made.txt" 2>&1
     {
         printf '%s\n' '[sdl]' output=surface '[dosbox]' 'quit warning=false' '[cpu]' cycles=max '[autoexec]' "mount c $dir/c" c:
         for each in fixed.vhd over.qcow2; do
             printf '%s\n' "imgmount d $dir/$each -t hdd" 'copy c:\in.bin d:\' 'imgmount -u d' "imgmount d $dir/$each -t hdd" "copy d:\\in.bin c:\\${each%.*}.bin" 'imgmount -u d'
         done
-        echo exit
+        printf '%s\n' "imgmount d $dir/raw.qcow2 -t hdd" 'dir d: > c:\raw.txt' 'copy c:\in.bin d:\' exit
     } > "$dir/run.conf"
     hidden "$box/bin/dosbox-x" -conf "$dir/run.conf" -fastlaunch > "$dir/log.txt" 2>&1
     check "disk images: a fixed VHD" cmp "$file" "$dir/c/FIXED.BIN"
     check "disk images: a qcow2 image over another" cmp "$file" "$dir/c/OVER.BIN"
     check "disk images: the qcow2 image is whole" qemu-img check "$dir/over.qcow2"
+    check "disk images: a qcow2 image over one it can't read stays as it is" cmp "$dir/raw.before" "$dir/raw.qcow2"
 }
 
 for arch; do
@@ -88,7 +91,7 @@ for arch; do
         "dist/wine-pogue-dosbox-x-$arch.tar.xz" "$box"
     check "the archive matches its checksum" bash -c 'cd dist && sha256sum -c "$1"' _ "wine-pogue-dosbox-x-$arch.tar.xz.sha256"
     check "FEATURES" grep -qx 'embed keys nt' "$box/FEATURES"
-    check "libraries are looked for only where the system has them" bash -c '! readelf -dW "$1" | grep -E "RPATH|RUNPATH"' _ "$box/bin/dosbox-x"
+    check "libraries are looked for only where the system has them" bash -c 'it=$(readelf -dW "$1") && grep NEEDED <<< "$it" && ! grep -E "RPATH|RUNPATH" <<< "$it"' _ "$box/bin/dosbox-x"
 
     # a file whose name and folder are 420 characters together
     long=$(printf 'long%.0s' {1..35})
