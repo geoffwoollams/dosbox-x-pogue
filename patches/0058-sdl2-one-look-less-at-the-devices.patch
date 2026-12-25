@@ -1,0 +1,17 @@
+Subject: sdl2: one look less at all the devices at the start
+
+SDL_UDEV_Init looked at every device before anybody was there to be told of them.
+
+diff --git a/vs/sdl2/src/core/linux/SDL_udev.c b/vs/sdl2/src/core/linux/SDL_udev.c
+--- a/vs/sdl2/src/core/linux/SDL_udev.c
++++ b/vs/sdl2/src/core/linux/SDL_udev.c
+@@ -149,8 +149,7 @@
+         _this->syms.udev_monitor_filter_add_match_subsystem_devtype(_this->udev_mon, "sound", NULL);
+         _this->syms.udev_monitor_enable_receiving(_this->udev_mon);
+ 
+-        /* Do an initial scan of existing devices */
+-        SDL_UDEV_Scan();
++        /* dosbox-x-pogue: no look at all devices here. Nobody listens yet, and those who need one ask for it once they do */
+     }
+ 
+     _this->ref_count += 1;
