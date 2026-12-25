@@ -1,0 +1,394 @@
+Subject: disk images: sizes and names in them are checked, and large and damaged ones work
+
+Checked are the compressed hunks of a CHD, long names on FAT, Joliet and UDF, the sectors of a TeleDisk image and of floppies
+with large ones, and the backing file of a qcow2 image, whose clusters may also have another size.
+
+Files further than 4 GB into a DVD's image are read from where they are. A CHD that can't be read in one place is still
+readable after it, and is closed after the thread that reads ahead has ended. A CD's catalogue number is cut to the room
+there is for it. The place in a file on UDF is right after reading more than once, and an image file is read without
+throwing away what was read ahead.
+
+A fixed VHD closes its file once, and zeros written to a differencing VHD are kept where its parent has something else.
+
+--- a/src/dos/cdrom_image.cpp
++++ b/src/dos/cdrom_image.cpp
+@@ -143,7 +143,6 @@
+ bool CDROM_Interface_Image::BinaryFile::read(uint8_t *buffer,int64_t offset, int count)
+ {
+     if (!seek(offset)) return false;
+-	file->seekg((streampos)offset, ios::beg);
+ 	file->read((char*)buffer, count);
+ 	return !(file->fail());
+ }
+@@ -312,6 +311,11 @@
+     error = chd_open(filename, CHD_OPEN_READ, NULL, &this->chd) != CHDERR_NONE;
+     if (!error) {
+         this->header           = chd_get_header(this->chd);
++        /* wine-pogue: a CD's hunks are whole sectors with their subchannels */
++        if (this->header->hunkbytes == 0 || this->header->hunkbytes % 2448 != 0 || this->header->hunkbytes > 16 * 1024 * 1024) {
++            error = true;
++            return;
++        }
+         this->hunk_buffer      = new uint8_t[this->header->hunkbytes];
+         this->hunk_buffer_next = new uint8_t[this->header->hunkbytes];
+     }
+@@ -319,6 +323,15 @@
+ 
+ CDROM_Interface_Image::CHDFile::~CHDFile()
+ {
++#if !defined(HX_DOS) && !(defined(__MINGW32__) && !defined(__MINGW64_VERSION_MAJOR))
++    // wine-pogue: first, as it reads from the file into hunk_buffer_next
++    if (this->hunk_thread) {
++        this->hunk_thread->join();
++        delete hunk_thread;
++        this->hunk_thread = nullptr;
++    }
++#endif
++
+     // Guard: only cleanup if needed
+     if (this->chd) {
+         chd_close(this->chd);
+@@ -330,13 +343,8 @@
+         this->hunk_buffer = nullptr;
+     }
+ 
+-#if !defined(HX_DOS) && !(defined(__MINGW32__) && !defined(__MINGW64_VERSION_MAJOR))
+-    if (this->hunk_thread) {
+-        this->hunk_thread->join();
+-        delete hunk_thread;
+-        this->hunk_thread = nullptr;
+-    }
+-#endif
++    delete[] this->hunk_buffer_next;
++    this->hunk_buffer_next = nullptr;
+ }
+ 
+ #if !defined(HX_DOS) && !(defined(__MINGW32__) && !defined(__MINGW64_VERSION_MAJOR))
+@@ -368,7 +376,11 @@
+             return false;
+ #else
+         // make sure our thread is done
+-        if (this->hunk_thread) this->hunk_thread->join();
++        if (this->hunk_thread) {
++            this->hunk_thread->join();
++            delete this->hunk_thread;
++            this->hunk_thread = nullptr;
++        }
+ 
+         // can we use our prefetched hunk
+         if (((int)needed_hunk == (this->hunk_buffer_index + 1)) && (!this->hunk_thread_error)) {
+@@ -380,6 +392,9 @@
+             bool error = true;
+             hunk_thread_func(this->chd, (int)needed_hunk, this->hunk_buffer, &error);
+             if (error) {
++                /* wine-pogue: neither buffer is of use now */
++                this->hunk_buffer_index = -1;
++                this->hunk_thread_error = true;
+                 return false;
+             }
+         }
+@@ -389,7 +404,6 @@
+ 
+ #if !defined(HX_DOS) && !(defined(__MINGW32__) && !defined(__MINGW64_VERSION_MAJOR))
+         // prefetch: let our thread decode the next hunk
+-        if (hunk_thread) delete this->hunk_thread;
+         this->hunk_thread = new std::thread(
+             [this, needed_hunk]() {
+                 hunk_thread_func(this->chd, (int)(needed_hunk + 1), this->hunk_buffer_next, &this->hunk_thread_error);
+@@ -531,7 +545,7 @@
+ bool CDROM_Interface_Image::GetUPC(unsigned char& attr, char* upc)
+ {
+ 	attr = 0;
+-	strcpy(upc, this->mcn.c_str());
++	snprintf(upc, 8, "%s", this->mcn.c_str()); // wine-pogue: all the room it has, for a number of 13 digits
+ 	return true;
+ }
+ 
+@@ -1671,6 +1685,7 @@
+         // current track uses a different file as the previous track
+ 	} else {
+ 		if (!prev.length) {
++			if (!prev.file) return false; // wine-pogue: a track before the first FILE
+ 			int64_t tmp = prev.file->getLength() - prev.skip;
+ 			prev.length = (int)(tmp / prev.sectorSize);
+ 			if (tmp % prev.sectorSize != 0) prev.length++; // padding
+--- a/src/dos/dos_programs.cpp
++++ b/src/dos/dos_programs.cpp
+@@ -6985,7 +6985,7 @@
+ 								QCow2Image::QCow2Header qcow2_header = QCow2Image::read_header(newDisk);
+ 								// uint64_t sectors; /* unused */
+ 								sizes[0] = 512; // default sector size
+-								if(qcow2_header.magic == QCow2Image::magic && (qcow2_header.version == 2 || qcow2_header.version == 3)) {
++								if(qcow2_header.magic == QCow2Image::magic && (qcow2_header.version == 2 || qcow2_header.version == 3) && qcow2_header.cluster_bits >= 9 && qcow2_header.cluster_bits <= 21) {
+ 									uint32_t cluster_size = 1u << qcow2_header.cluster_bits;
+ 									if((sizes[0] < 512) || ((cluster_size % sizes[0]) != 0)) {
+ 										WriteOut(MSG_Get("PROGRAM_IMGMOUNT_INVALID_SECTORSIZE"), cluster_size);
+@@ -7756,7 +7756,7 @@
+ 			QCow2Image::QCow2Header qcow2_header = QCow2Image::read_header(newDisk);
+ 
+ 			uint64_t sectors = 0;
+-			if (qcow2_header.magic == QCow2Image::magic && (qcow2_header.version == 2 || qcow2_header.version == 3)) {
++			if (qcow2_header.magic == QCow2Image::magic && (qcow2_header.version == 2 || qcow2_header.version == 3) && qcow2_header.cluster_bits >= 9 && qcow2_header.cluster_bits <= 21) {
+ 				uint32_t cluster_size = 1u << qcow2_header.cluster_bits;
+ 				if ((sizes[0] < 512) || ((cluster_size % sizes[0]) != 0)) {
+ 					WriteOut(MSG_Get("PROGRAM_IMGMOUNT_INVALID_SECTORSIZE"), cluster_size);
+--- a/src/dos/drive_fat.cpp
++++ b/src/dos/drive_fat.cpp
+@@ -2212,7 +2212,7 @@
+                 /* Before DOS 2.0 there was no BPB. DOS 1.x identified the floppy format
+                  * solely by the media descriptor byte at the start of the FAT. Read it and
+                  * build the BPB from that (done before matching against DiskGeometryList). */
+-                uint8_t sectorBuffer[512];
++                uint8_t sectorBuffer[SECTOR_SIZE_MAX] = {};
+                 loadedDisk->Read_AbsoluteSector(1, &sectorBuffer);
+                 uint8_t mdesc = sectorBuffer[0];
+ 
+@@ -3380,7 +3380,7 @@
+ 				}
+ 			}
+ 			lname[len] = 0;
+-			if ((stridx+len) <= LFN_NAMELENGTH) {
++			if ((stridx+len) <= LFN_NAMELENGTH && strlen(lfind_name)+len <= LFN_NAMELENGTH) {
+ 				std::string full = std::string(lname) + std::string(lfind_name);
+ 				strcpy(lfind_name, full.c_str());
+ 				lfn_ord_found[oidx] = true;
+--- a/src/dos/drive_iso.cpp
++++ b/src/dos/drive_iso.cpp
+@@ -35,7 +35,8 @@
+ #define FLAGS2	((iso) ? de->fileFlags : de->timeZone)
+ 
+ #if !defined(OSFREE)
+-char fullname[LFN_NAMELENGTH];
++#define ISO_NAME_SIZE (LFN_NAMELENGTH+1+32) /* wine-pogue: with its end, and with room for the ~number of a short name */
++char fullname[ISO_NAME_SIZE];
+ static uint16_t sdid[256];
+ extern int lfn_filefind_handle;
+ extern bool gbk, isDBCSCP(), isKanji1_gbk(uint8_t chr), shiftjis_lead_byte(int c);
+@@ -900,7 +901,7 @@
+ #if !defined(OSFREE)
+ class isoFile : public DOS_File {
+ public:
+-    isoFile(isoDrive* drive, const char* name, const FileStat_Block* stat, uint32_t offset);
++    isoFile(isoDrive* drive, const char* name, const FileStat_Block* stat, uint64_t offset);
+ 	bool Read(uint8_t *data, uint16_t *size) override;
+ 	bool Write(const uint8_t *data, uint16_t *size) override;
+ 	bool Seek(uint32_t *pos, uint32_t type) override;
+@@ -914,15 +915,15 @@
+ 	isoDrive *drive;
+     uint8_t buffer[ISO_FRAMESIZE] = {};
+     int cachedSector = -1;
+-	uint32_t fileBegin;
+-	uint32_t filePos;
+-	uint32_t fileEnd;
++	uint64_t fileBegin; // wine-pogue: in the image, which can be larger than 4 GB
++	uint64_t filePos;
++	uint64_t fileEnd;
+ //	uint16_t info;
+ };
+ #endif
+ 
+ #if !defined(OSFREE)
+-isoFile::isoFile(isoDrive* drive, const char* name, const FileStat_Block* stat, uint32_t offset) : drive(drive), fileBegin(offset) {
++isoFile::isoFile(isoDrive* drive, const char* name, const FileStat_Block* stat, uint64_t offset) : drive(drive), fileBegin(offset) {
+ 	time = stat->time;
+ 	date = stat->date;
+ 	attr = stat->attr;
+@@ -938,7 +939,7 @@
+ bool isoFile::Read(uint8_t *data, uint16_t *size) {
+ 	if (udf) {
+ 		*size = (uint16_t)(drive->UDFextent_read(udffext,data,*size));
+-		filePos = *size;
++		filePos += *size;
+ 		return true;
+ 	}
+ 
+@@ -992,10 +993,10 @@
+ 			filePos = fileBegin + *pos;
+ 			break;
+ 		case DOS_SEEK_CUR:
+-			filePos += *pos;
++			filePos = fileBegin + (uint32_t)(filePos - fileBegin + *pos); // (*pos can be negative)
+ 			break;
+ 		case DOS_SEEK_END:
+-			filePos = fileEnd + *pos;
++			filePos = fileBegin + (uint32_t)(fileEnd - fileBegin + *pos);
+ 			break;
+ 		default:
+ 			return false;
+@@ -1003,7 +1004,7 @@
+ 	if (filePos > fileEnd || filePos < fileBegin)
+ 		filePos = fileEnd;
+ 	
+-	*pos = filePos - fileBegin;
++	*pos = (uint32_t)(filePos - fileBegin);
+ 
+ 	if (udf) {
+ 		*pos = drive->UDFextent_seek(udffext,*pos);
+@@ -1029,7 +1030,7 @@
+ 
+ #if !defined(OSFREE)
+ uint32_t isoFile::GetSeekPos() {
+-	return filePos - fileBegin;
++	return (uint32_t)(filePos - fileBegin);
+ }
+ #endif
+ 
+@@ -1229,7 +1230,7 @@
+ 			file_stat.date = DOS_PackDate(1900 + de.dateYear, de.dateMonth, de.dateDay);
+ 			file_stat.time = DOS_PackTime(de.timeHour, de.timeMin, de.timeSec);
+ 			file_stat.attr = DOS_ATTR_ARCHIVE | DOS_ATTR_READ_ONLY;
+-			*file = new isoFile(this, name, &file_stat, EXTENT_LOCATION(de) * ISO_FRAMESIZE);
++			*file = new isoFile(this, name, &file_stat, (uint64_t)EXTENT_LOCATION(de) * ISO_FRAMESIZE);
+ 			(*file)->flags = flags;
+ 		}
+ 	}
+@@ -1356,7 +1357,7 @@
+ bool isoDrive::FindNext(DOS_DTA &dta) {
+ #if !defined(OSFREE)
+ 	uint8_t attr;
+-	char fname[LFN_NAMELENGTH];
++	char fname[ISO_NAME_SIZE];
+ 	char pattern[CROSS_LEN], findName[DOS_NAMELENGTH_ASCII], lfindName[ISO_MAXPATHNAME];
+ 	dta.GetSearchParams(attr, pattern, false);
+ 
+@@ -1630,7 +1631,7 @@
+ #endif
+ 
+ #if !defined(OSFREE)
+-bool isoDrive::GetNextDirEntry(const int dirIteratorHandle, UDFFileIdentifierDescriptor &fid, UDFFileEntry &fe, UDFextents &dirext, char fname[LFN_NAMELENGTH],unsigned int dirIteratorIndex) {
++bool isoDrive::GetNextDirEntry(const int dirIteratorHandle, UDFFileIdentifierDescriptor &fid, UDFFileEntry &fe, UDFextents &dirext, char fname[ISO_NAME_SIZE],unsigned int dirIteratorIndex) {
+ 	if (!is_udf) return 0;
+ 
+ 	UDFTagId ctag;
+@@ -1698,8 +1699,8 @@
+ 	// NTS: For whatever reason, the first byte may be a control value between 0x01 to 0x08.
+ 	if (*enname >= 0x01 && *enname <= 0x08) enname++;
+ 
+-	strcpy((char*)fullname,(char*)enname);
+-	strcpy((char*)fname,(char*)enname);
++	snprintf((char*)fullname,LFN_NAMELENGTH+1,"%s",enname);
++	snprintf((char*)fname,LFN_NAMELENGTH+1,"%s",enname);
+ 
+ 	{
+ 		const char *ext = NULL;
+@@ -1908,6 +1909,7 @@
+ 			de->ident[de->fileIdentLength] = 0;
+ 			if (is_joliet) {
+ 				de->ident[de->fileIdentLength+1] = 0; // for Joliet UCS-16
++				de->ident[de->fileIdentLength+2] = 0; // wine-pogue: and when its length is odd
+ 				// The string is big Endian UCS-16, convert to host Endian UCS-16
+ 				for (size_t i=0;((const uint16_t*)de->ident)[i] != 0;i++) ((uint16_t*)de->ident)[i] = be16toh(((uint16_t*)de->ident)[i]);
+ 				// finally, convert from UCS-16 to local code page, using C++ string construction to make a copy first
+@@ -1919,6 +1921,7 @@
+ 		de->ident[de->fileIdentLength] = 0;	
+ 		if (is_joliet) {
+ 			de->ident[de->fileIdentLength+1] = 0; // for Joliet UCS-16
++			de->ident[de->fileIdentLength+2] = 0; // wine-pogue: and when its length is odd
+ 			// remove any file version identifiers as there are some cdroms that don't have them
+ 			uint16_t *w = (uint16_t*)(de->ident); // remember two NULs were written to make a UCS-16 NUL
+ 			while (*w != 0) {
+@@ -2413,7 +2416,7 @@
+ #if !defined(OSFREE)
+ bool isoDrive :: lookup(UDFFileIdentifierDescriptor &fid, UDFFileEntry &fe, const char *path) {
+ 	uint8_t pvd[COOKED_SECTOR_SIZE];
+-	char fname[LFN_NAMELENGTH];
++	char fname[ISO_NAME_SIZE];
+ 	bool cisdir = false;
+ 	UDFextents dirext;
+ 	UDFTagId ctag;
+--- a/src/ints/bios_vhd.cpp
++++ b/src/ints/bios_vhd.cpp
+@@ -442,7 +442,9 @@
+         //an unallocated block is kept virtual until zeroed
+         if(is_zeroed_sector(data)) {
+             if(vhdType != VHD_TYPE_DIFFERENCING) return Int13Status::NoError;
+-            if(!is_block_allocated(blockNumber)) return Int13Status::NoError;
++            //wine-pogue: only when the parent has zeros there too, or its old data would be back
++            uint8_t parentData[512];
++            if(parentDisk && parentDisk->Read_AbsoluteSector(sectnum, parentData) == Int13Status::NoError && is_zeroed_sector(parentData)) return Int13Status::NoError;
+         }
+ 
+         if(!copiedFooter) {
+@@ -576,6 +578,7 @@
+     if(fixedDisk) {
+         delete fixedDisk;
+         fixedDisk = nullptr;
++        diskimg = nullptr; //wine-pogue: the same file, which it has closed
+     }
+ }
+ 
+--- a/src/ints/imagedisk_teledisk.cpp
++++ b/src/ints/imagedisk_teledisk.cpp
+@@ -144,6 +144,10 @@
+     if (!ent || !ent->has_data)
+         return Int13Status::SectorNotFound;
+ 
++    /* wine-pogue: a sector larger than the disk's own doesn't fit where it goes */
++    if (req_sector_size == 0 && ent->getSectorSize() > sector_size)
++        return Int13Status::SectorNotFound;
++
+     if (req_sector_size == 0) req_sector_size = ent->getSectorSize();
+ 
+     if (ent->getSectorSize() != req_sector_size)
+--- a/src/ints/qcow2_disk.cpp
++++ b/src/ints/qcow2_disk.cpp
+@@ -73,7 +73,9 @@
+ 		l1_bits = header.cluster_bits + l2_bits;
+ 		refcount_bits = header.cluster_bits - 1;
+ 		refcount_mask = mask64(refcount_bits);
+-		if (header.backing_file_offset != 0 && header.backing_file_size != 0){
++		if (header.backing_file_size > 1023){
++			LOG_MSG("QCow2 image: the backing file's name is too long");
++		} else if (header.backing_file_offset != 0 && header.backing_file_size != 0){
+ 			char* backing_file_name = new char[header.backing_file_size + 1];
+ 			backing_file_name[header.backing_file_size] = 0;
+ 			fseeko64(file, header.backing_file_offset, SEEK_SET);
+@@ -104,7 +106,16 @@
+ 			FILE* backing_file = fopen(backing_file_name, "rb");
+ 			if (backing_file != NULL){
+ 				QCow2Header backing_header = read_header(backing_file);
+-				backing_image = new QCow2Image(backing_header, backing_file, backing_file_name, sectorSizeBytes);
++				/* wine-pogue: only another image of this kind, and not one that is based on itself */
++				static unsigned int depth = 0;
++				if (backing_header.magic == magic && backing_header.cluster_bits >= 9 && backing_header.cluster_bits <= 21 && depth < 32){
++					depth++;
++					backing_image = new QCow2Image(backing_header, backing_file, backing_file_name, sectorSizeBytes);
++					depth--;
++				} else {
++					fclose(backing_file);
++					LOG_MSG("Not a QCow2 backing image: %s", backing_file_name);
++				}
+ 			} else {
+ 				LOG_MSG("Failed to load QCow2 backing image: %s", backing_file_name);
+ 			}
+@@ -352,7 +363,17 @@
+ 			std::fill(data, data + cluster_size, 0);
+ 			return 0;
+ 		}
+-		return backing_image->read_cluster(data_cluster_number, data);
++		/* wine-pogue: the backing image can have clusters of another size, and can be smaller */
++		for (uint64_t i = 0; i < sectors_per_cluster; i++){
++			const uint64_t address = data_cluster_number * cluster_size + i * sector_size;
++			if (address >= backing_image->header.size){
++				std::fill(data + i * sector_size, data + cluster_size, 0);
++				break;
++			}
++			const uint8_t result = backing_image->read_sector((uint32_t)(address / sector_size), data + i * sector_size);
++			if (result != 0) return result;
++		}
++		return 0;
+ 	}
+ 
+ 
+--- a/src/libs/libchdr/libchdr_chd.c
++++ b/src/libs/libchdr/libchdr_chd.c
+@@ -2603,6 +2603,9 @@
+ 	}
+ 	else
+ 	{
++		/* wine-pogue: chd->compressed is as large as a hunk */
++		if (size > chd->header.hunkbytes)
++			return NULL;
+ 		core_fseek(chd->file, offset, SEEK_SET);
+ 		bytes = core_fread(chd->file, chd->compressed, size);
+ 		if (bytes != size)

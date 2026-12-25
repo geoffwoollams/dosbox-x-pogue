@@ -1,6 +1,6 @@
 #!/bin/bash
 # Starts the built DOSBox-X on a desktop nobody sees, without a game: what is in its folder, what DOS says, drive Z, the CRT
-# picture, MIDI music, IPX and a serial link. aarch64 runs in qemu, without a picture.
+# picture, MIDI music, IPX, a serial link and disk images. aarch64 runs in qemu, without a picture.
 # usage: tests/run.sh [x86_64] [aarch64]    both, unless one is named, after scripts/build.sh. Leaves its files in build/tests/
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -48,6 +48,29 @@ network() {
     mkdir -p "$work/network"
     hidden python3 -I tests/network.py "$work/network" "$box/bin/dosbox-x" > "$work/network/log.txt" 2>&1
     check "IPX and a null modem over the network" [ $? = 0 ]
+}
+
+# files read from disk images of several kinds and written to them: a fixed VHD, and a qcow2 image laid over one with other clusters
+images() {
+    local dir=$work/images file=$work/images/c/IN.BIN each
+    mkdir -p "$dir/c"
+    head -c 300000 /dev/urandom > "$file"
+    truncate -s 20643840 "$dir/disk.img"
+    { echo 63,,6 | sfdisk -q "$dir/disk.img" && mkfs.fat -F16 -s 4 --offset 63 -h 63 -g 16/63 "$dir/disk.img" 20128 &&
+        qemu-img convert -O vpc -o subformat=fixed,force_size=on "$dir/disk.img" "$dir/fixed.vhd" &&
+        qemu-img convert -O qcow2 -o cluster_size=256k "$dir/disk.img" "$dir/base.qcow2" &&
+        qemu-img create -f qcow2 -F qcow2 -b base.qcow2 -o cluster_size=4k "$dir/over.qcow2"; } > "$dir/made.txt" 2>&1
+    {
+        printf '%s\n' '[sdl]' output=surface '[dosbox]' 'quit warning=false' '[cpu]' cycles=max '[autoexec]' "mount c $dir/c" c:
+        for each in fixed.vhd over.qcow2; do
+            printf '%s\n' "imgmount d $dir/$each -t hdd" 'copy c:\in.bin d:\' 'imgmount -u d' "imgmount d $dir/$each -t hdd" "copy d:\\in.bin c:\\${each%.*}.bin" 'imgmount -u d'
+        done
+        echo exit
+    } > "$dir/run.conf"
+    hidden "$box/bin/dosbox-x" -conf "$dir/run.conf" -fastlaunch > "$dir/log.txt" 2>&1
+    check "disk images: a fixed VHD" cmp "$file" "$dir/c/FIXED.BIN"
+    check "disk images: a qcow2 image over another" cmp "$file" "$dir/c/OVER.BIN"
+    check "disk images: the qcow2 image is whole" qemu-img check "$dir/over.qcow2"
 }
 
 for arch; do
@@ -100,7 +123,7 @@ T
     if [ "$arch" = x86_64 ]; then
         mkdir -p "$work/parts"
         printf '\xb8\x13\x00\xcd\x10\xb8\x00\xa0\x8e\xc0\x31\xff\x89\xf8\x31\xd2\xbb\x40\x01\xf7\xf3\x31\xd0\x24\x01\xf6\xd8\x24\x0f\xaa\x81\xff\x00\xfa\x72\xe8\xeb\xfe' > "$work/c/CHESS.COM"
-        for part in 'chessboard pixel_perfect' 'chessboard pixel_perfect-scanlines' music network; do
+        for part in 'chessboard pixel_perfect' 'chessboard pixel_perfect-scanlines' music network images; do
             $part > "$work/parts/$part" 2>&1 &
         done
         hidden bash -c '
