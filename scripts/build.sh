@@ -30,6 +30,8 @@ sum=$(scripts/source-sum.sh)
 # (a container isn't bound to the processors this script is)
 cpus=$(taskset -cp $$ | sed 's/.*: //')
 jobs=${JOBS:-$(nproc)}
+# each function in a section of its own, so that the linker leaves out those nobody uses
+sections='-ffunction-sections -fdata-sections'
 mkdir -p dist "build/src/fluidsynth-$fluidsynth"   # (or Docker makes the folder, as root)
 
 for arch; do
@@ -37,7 +39,7 @@ for arch; do
     [ "$arch" = x86_64 ] || obj=arm64/obj/dosbox-x image=dosbox-x-pogue-build-arm64 folder=docker/arm64 cross=aarch64-linux-gnu-
     docker build -q -t "$image" "$folder" > /dev/null
     # DOSBox-X is built in its source: in a copy, made again when the source or the container changed
-    made="$sum $(sha256sum < "$folder/Dockerfile" | cut -d' ' -f1)"
+    made="$sum $(sha256sum < "$folder/Dockerfile" | cut -d' ' -f1) $sections"
     if [ "$(cat "build/$obj/made-from" 2>/dev/null)" != "$made" ]; then
         rm -rf "build/$obj"; mkdir -p "build/$obj"
         cp -a build/dosbox-x "build/$obj/tree"
@@ -46,11 +48,13 @@ for arch; do
     echo "== $arch: build/$obj.log"
     docker run --rm --init --network none --cpuset-cpus "$cpus" -u "$(id -u):$(id -g)" -e HOME=/tmp \
         -v "$PWD/build:/build" -v "$PWD/upstream/fluidsynth:/build/src/fluidsynth-$fluidsynth:ro" \
-        -e obj="/build/$obj" -e triplet="$arch-linux-gnu" -e cross="$cross" -e jobs="$jobs" -e fluid="/build/src/fluidsynth-$fluidsynth" \
+        -e obj="/build/$obj" -e triplet="$arch-linux-gnu" -e cross="$cross" -e jobs="$jobs" -e sections="$sections" -e fluid="/build/src/fluidsynth-$fluidsynth" \
         "$image" nice -n 19 bash -euo pipefail -c '
         exec > $obj.log 2>&1
         deps=$obj/deps host= cmake_cross=
         mkdir -p $deps
+        # (-g -O2 is what each configure takes by itself, but for SDL2)
+        export CFLAGS="-g -O2 $sections" CXXFLAGS="-g -O2 $sections"
         if [ -n "$cross" ]; then
             # "ar" and "ranlib" are the target ones too: SDL_net calls them by these names
             host=--host=$triplet
@@ -81,7 +85,7 @@ for arch; do
         # its own SDL2 (it carries DOSBox-X changes), static; X11, Wayland and the sound servers are opened at run time
         if [ ! -f vs/sdl2/linux-host/lib/libSDL2.a ]; then
             (cd vs/sdl2 && chmod +x configure && rm -rf linux-build linux-host && mkdir -p linux-build linux-host && cd linux-build &&
-             ac_cv_header_iconv_h=no ac_cv_func_iconv=no ac_cv_lib_iconv_libiconv_open=no ../configure $host --srcdir=.. \
+             CFLAGS="-g -O3 $sections" ac_cv_header_iconv_h=no ac_cv_func_iconv=no ac_cv_lib_iconv_libiconv_open=no ../configure $host --srcdir=.. \
                  --prefix=$PWD/../linux-host --enable-static --disable-shared --disable-video-x11-xv --disable-video-vulkan \
                  --disable-libsamplerate --disable-jack --disable-sndio --disable-esd --disable-arts --disable-nas &&
              make -j$jobs && make install)
@@ -94,7 +98,7 @@ for arch; do
         if [ ! -f Makefile ]; then
             chmod +x configure
             # the C++ runtime linked in (and its symbols kept inside), so players need no particular libstdc++
-            CPPFLAGS="-I$deps/include" LDFLAGS="-L$deps/lib -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL" \
+            CPPFLAGS="-I$deps/include" LDFLAGS="-L$deps/lib -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL -Wl,--gc-sections" \
                 LIBS="-lm -lpthread" \
                 ./configure $host --prefix=/usr --enable-sdl2 --disable-avcodec --disable-libslirp --disable-alsa-midi \
                 --disable-freetype --disable-debug --disable-printer
