@@ -1,0 +1,169 @@
+Subject: opengl: games keep their speed on displays slower than they draw
+
+With vsyncmode=host a frame is shown in step with the display, and the thread that runs the PC waits until the display takes it.
+A VGA game may draw 70 frames a second: on a display with 60, the PC and its music ran at 86 % of their speed, with 50 at 72 %.
+
+A frame is now left out when the one before it had to wait and the PC is behind the real time, at most two in a row. The
+display still gets a new picture each time. The picture of a frame that was left out isn't lost: it is shown when the next
+frame has nothing new. Displays as fast as the game, vsync off and fast forward are as they were.
+
+--- a/include/video.h
++++ b/include/video.h
+@@ -69,6 +69,7 @@
+ void GFX_SwitchFullScreen(void);
+ bool GFX_StartUpdate(uint8_t * & pixels,Bitu & pitch);
+ void GFX_EndUpdate( const uint16_t *changedLines );
++void GFX_NothingNew(void);
+ void GFX_GetSize(int &width, int &height, bool &fullscreen);
+ void GFX_LosingFocus(void);
+ 
+--- a/src/dosbox.cpp
++++ b/src/dosbox.cpp
+@@ -317,6 +317,13 @@
+ static double           ticksLastRTtime;
+ static uint32_t           ticksAdded;
+ static uint32_t           Ticks = 0;
++
++/* wine-pogue: how many milliseconds the PC is behind the time that has really passed; never when it isn't to keep to it */
++uint32_t DOSBOX_TicksBehind(void) {
++    if (ticksLocked || emulator_speed != 100u) return 0;
++    return ticksRemain + (uint32_t)(GetTicks() - ticksLast);
++}
++
+ extern double           rtdelta;
+ static LoopHandler*     loop;
+ 
+--- a/src/gui/render.cpp
++++ b/src/gui/render.cpp
+@@ -520,6 +520,7 @@
+             // Force output to update the screen even if nothing changed...
+             // works only with Direct3D output (GFX_StartUpdate() was probably not even called)
+             if (RENDER_GetForceUpdate()) GFX_EndUpdate(nullptr);
++            else GFX_NothingNew();
+         }
+     }
+     render.frameskip.index = (render.frameskip.index + 1) & (RENDER_SKIP_CACHE - 1);
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -3591,6 +3591,13 @@
+ #endif
+ }
+ 
++/* wine-pogue: a frame ended in which nothing changed */
++void GFX_NothingNew(void) {
++#if C_OPENGL
++    if (sdl.desktop.type == SCREEN_OPENGL && !Voodoo_OGL_Active()) OUTPUT_OPENGL_NothingNew();
++#endif
++}
++
+ void GFX_EndUpdate(const uint16_t *changedLines) {
+ #if C_EMSCRIPTEN
+     emscripten_sleep(0);
+--- a/src/output/output_opengl.cpp
++++ b/src/output/output_opengl.cpp
+@@ -610,6 +610,9 @@
+     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+ }
+ 
++/* wine-pogue: the newest picture is in the texture, but its frame was left out (see LeaveFrameOut) */
++static bool frame_left_out = false;
++
+ Bitu OUTPUT_OPENGL_SetSize()
+ {
+     Bitu retFlags = 0;
+@@ -818,6 +821,7 @@
+     else
+         glViewport(0, 0, sdl.surface->w, sdl.surface->h);
+     if (sdl_opengl.texture > 0) glDeleteTextures(1, &sdl_opengl.texture);
++    frame_left_out = false;
+     glGenTextures(1, &sdl_opengl.texture);
+     glBindTexture(GL_TEXTURE_2D, sdl_opengl.texture);
+     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+@@ -1001,6 +1005,48 @@
+ 	CheckMenuDrawing();
+ }
+ 
++/* wine-pogue: with the frames shown in step with the display (vsyncmode=host), a frame waits here until the display has taken
++   an earlier one, and the PC with it. A game that draws 70 a second fell behind on a display with 60. When the last frame had
++   to wait and the PC is behind, this one is left out; its picture is shown at the next one if nothing newer comes. */
++uint32_t DOSBOX_TicksBehind(void);
++extern VGA_Vsync vsyncmode_current;
++static const uint32_t BEHIND_MOST = 6; /* ms */
++static const unsigned int LEFT_OUT_MOST = 2; /* in a row, or a slow computer would show none */
++static bool swap_waited = false;
++static unsigned int left_out_in_a_row = 0;
++
++static bool LeaveFrameOut(void)
++{
++    if (vsyncmode_current != VS_Host || !swap_waited || left_out_in_a_row >= LEFT_OUT_MOST || DOSBOX_TicksBehind() < BEHIND_MOST) return false;
++    left_out_in_a_row++;
++    frame_left_out = true;
++    return true;
++}
++
++static void SwapInStep(void)
++{
++    const Uint64 before = SDL_GetPerformanceCounter();
++    SDL_GL_SwapBuffers();
++    swap_waited = SDL_GetPerformanceCounter() - before >= SDL_GetPerformanceFrequency() / 1000u;
++    frame_left_out = false;
++    left_out_in_a_row = 0;
++}
++
++/* nothing has changed since the last frame: the time to show it, if it was left out */
++void OUTPUT_OPENGL_NothingNew(void)
++{
++    if (!frame_left_out) return;
++    OPENGL_RestoreContext();
++    glBindTexture(GL_TEXTURE_2D, sdl_opengl.texture);
++    CheckManagement();
++    if (sdl_opengl.program_object) {
++        glUniform1i(sdl_opengl.ruby.frame_count, sdl_opengl.actual_frame_count++);
++        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++    } else
++        glCallList(sdl_opengl.displaylist);
++    SwapInStep();
++}
++
+ void OUTPUT_OPENGL_EndUpdate(const uint16_t *changedLines)
+ {
+     if (!(sdl.must_redraw_all && changedLines == NULL)) 
+@@ -1091,8 +1137,10 @@
+         }
+         else if (changedLines) 
+         {
+-            if (changedLines[0] == sdl.draw.height)
++            if (changedLines[0] == sdl.draw.height) {
++                OUTPUT_OPENGL_NothingNew();
+                 return;
++            }
+ 
+             Bitu y = 0, index = 0;
+             glBindTexture(GL_TEXTURE_2D, sdl_opengl.texture);
+@@ -1134,6 +1182,7 @@
+         } else
+             return;
+ 
++        if (LeaveFrameOut()) return;
+         CheckManagement();
+         if (sdl_opengl.program_object) {
+             glUniform1i(sdl_opengl.ruby.frame_count, sdl_opengl.actual_frame_count++);
+@@ -1172,7 +1221,7 @@
+ 	glBindTexture(GL_TEXTURE_2D, sdl_opengl.texture);
+ #endif
+ 
+-	SDL_GL_SwapBuffers();
++	SwapInStep();
+ 
+         if (!menu.hidecycles && !sdl.desktop.fullscreen) frames++;
+     }
+--- a/src/output/output_opengl.h
++++ b/src/output/output_opengl.h
+@@ -131,6 +131,7 @@
+ Bitu OUTPUT_OPENGL_SetSize();
+ bool OUTPUT_OPENGL_StartUpdate(uint8_t* &pixels, Bitu &pitch);
+ void OUTPUT_OPENGL_EndUpdate(const uint16_t *changedLines);
++void OUTPUT_OPENGL_NothingNew(void);
+ void OUTPUT_OPENGL_Shutdown();
+ 
+ #endif //C_OPENGL

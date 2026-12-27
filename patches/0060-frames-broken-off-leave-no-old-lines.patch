@@ -1,0 +1,76 @@
+Subject: opengl: frames that were broken off leave no old lines on the screen
+
+When the VGA begins a new frame before the last one was drawn to its end, that one is broken off. The lines drawn until then
+counted as shown, but never went into the texture, and the next frame sends only what changed since. In a picture that then
+stands still, those lines stayed as they were before. After such a frame the whole picture is sent once.
+
+--- a/src/output/output_opengl.cpp
++++ b/src/output/output_opengl.cpp
+@@ -612,6 +612,8 @@
+ 
+ /* wine-pogue: the newest picture is in the texture, but its frame was left out (see LeaveFrameOut) */
+ static bool frame_left_out = false;
++/* wine-pogue: a frame was broken off: the lines drawn until then aren't in the texture, and no later frame draws them again */
++static bool texture_lacks_lines = false;
+ 
+ Bitu OUTPUT_OPENGL_SetSize()
+ {
+@@ -822,6 +824,7 @@
+         glViewport(0, 0, sdl.surface->w, sdl.surface->h);
+     if (sdl_opengl.texture > 0) glDeleteTextures(1, &sdl_opengl.texture);
+     frame_left_out = false;
++    texture_lacks_lines = false;
+     glGenTextures(1, &sdl_opengl.texture);
+     glBindTexture(GL_TEXTURE_2D, sdl_opengl.texture);
+     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+@@ -1032,12 +1035,25 @@
+     left_out_in_a_row = 0;
+ }
+ 
+-/* nothing has changed since the last frame: the time to show it, if it was left out */
++static void UploadWholePicture(void)
++{
++    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (int)sdl.draw.width, (int)sdl.draw.height, GL_BGRA_EXT,
++#if defined (MACOSX) && !defined(C_SDL2)
++        GL_UNSIGNED_INT_8_8_8_8,
++#else
++        GL_UNSIGNED_INT_8_8_8_8_REV,
++#endif
++        sdl_opengl.framebuf);
++    texture_lacks_lines = false;
++}
++
++/* nothing has changed since the last frame: the time to show it, if it was left out or broken off */
+ void OUTPUT_OPENGL_NothingNew(void)
+ {
+-    if (!frame_left_out) return;
++    if (!frame_left_out && !texture_lacks_lines) return;
+     OPENGL_RestoreContext();
+     glBindTexture(GL_TEXTURE_2D, sdl_opengl.texture);
++    if (texture_lacks_lines) UploadWholePicture();
+     CheckManagement();
+     if (sdl_opengl.program_object) {
+         glUniform1i(sdl_opengl.ruby.frame_count, sdl_opengl.actual_frame_count++);
+@@ -1144,6 +1160,10 @@
+ 
+             Bitu y = 0, index = 0;
+             glBindTexture(GL_TEXTURE_2D, sdl_opengl.texture);
++            if (texture_lacks_lines) {
++                UploadWholePicture();
++                y = sdl.draw.height;
++            }
+             while (y < sdl.draw.height) 
+             {
+                 if (!(index & 1)) 
+@@ -1179,8 +1199,10 @@
+                 }
+                 index++;
+             }
+-        } else
++        } else {
++            texture_lacks_lines = sdl_opengl.framebuf != NULL;
+             return;
++        }
+ 
+         if (LeaveFrameOut()) return;
+         CheckManagement();
