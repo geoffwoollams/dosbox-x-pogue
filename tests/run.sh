@@ -57,6 +57,20 @@ network() {
     check "IPX and a null modem over the network" [ $? = 0 ]
 }
 
+# DOS reads a pipe nobody writes to, so the program hangs. Asked to end, it does all the same, but not at once
+hangs() {
+    local dir=$work/hangs
+    mkdir -p "$dir/c"; mkfifo "$dir/c/PIPE"
+    printf '%s\n' '[sdl]' output=surface '[dosbox]' 'quit warning=false' '[autoexec]' "mount c $dir/c -nocachedir" c: 'echo x > ready.txt' 'type pipe' 'echo x > on.txt' > "$dir/run.conf"
+    hidden bash -c '
+        "$1/bin/dosbox-x" -conf "$2/run.conf" -fastlaunch > "$2/log.txt" 2>&1 & pid=$!
+        for _ in {1..60}; do sleep 1; [ -e "$2/c/READY.TXT" ] && break; done
+        sleep 2; [ -e "$2/c/READY.TXT" ] && [ ! -e "$2/c/ON.TXT" ] || exit 1
+        kill $pid; sleep 2; kill -0 $pid || exit 2
+        timeout 20 tail --pid=$pid -f /dev/null && ! wait $pid && grep "hangs: ending it" "$2/log.txt"' _ "$box" "$dir" > "$dir/out.txt" 2>&1
+    check "a program that hangs ends when it is asked to" [ $? = 0 ]
+}
+
 # files read from disk images of several kinds and written to them: a fixed VHD, and a qcow2 image laid over one with other clusters
 images() {
     local dir=$work/images file=$work/images/c/IN.BIN each
@@ -133,7 +147,7 @@ T
     if [ "$arch" = x86_64 ]; then
         mkdir -p "$work/parts"
         printf '\xb8\x13\x00\xcd\x10\xb8\x00\xa0\x8e\xc0\x31\xff\x89\xf8\x31\xd2\xbb\x40\x01\xf7\xf3\x31\xd0\x24\x01\xf6\xd8\x24\x0f\xaa\x81\xff\x00\xfa\x72\xe8\xeb\xfe' > "$work/c/CHESS.COM"
-        for part in 'chessboard pixel_perfect' 'chessboard pixel_perfect-scanlines' embedded music network images; do
+        for part in 'chessboard pixel_perfect' 'chessboard pixel_perfect-scanlines' embedded music network images hangs; do
             $part > "$work/parts/$part" 2>&1 &
         done
         hidden bash -c '
