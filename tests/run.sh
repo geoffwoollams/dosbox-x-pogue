@@ -111,6 +111,9 @@ for arch; do
     long=$(printf 'long%.0s' {1..35})
     mkdir -p "$work/$long/$long"; echo long > "$work/$long/$long/$long.txt"
 
+    # a program that looks for everything with one search: the disk's name, and the files after it
+    printf '\xb4\x4e\xb9\x3f\x00\xba\x2a\x01\xcd\x21\x72\x1c\xbe\x9e\x00\xac\x08\xc0\x74\x08\x88\xc2\xb4\x02\xcd\x21\xeb\xf3\xb2\x20\xb4\x02\xcd\x21\xb4\x4f\xcd\x21\xeb\xe2\xcd\x20\x2a\x2e\x2a\x00' > "$work/c/FIND.COM"
+
     # what DOS sees goes into files on its drive C
     if [ "$arch" = x86_64 ]; then root=$work soundfont=$box/soundfonts/GeneralUser-GS.sf2
     else root=/work soundfont=/dosbox-x/soundfonts/GeneralUser-GS.sf2; fi
@@ -129,13 +132,14 @@ midiconfig=$soundfont
 [sblaster]
 sbtype=sb16
 [autoexec]
-mount c $root/c
+mount c $root/c -label FOUND
 mount d $root/$long/$long
 c:
 ver > ver.txt
 set > set.txt
 dir z:\\ /s /b > z.txt
 dir d: > d.txt
+find.com > find.txt
 echo done > done.txt
 T
     {
@@ -169,6 +173,7 @@ T
         check "drive Z has $each" grep -qi "^$each" "$work/c/Z.TXT"
     done
     check "a file with a long name in a folder with a long one" grep -qi 'LONG.*TXT' "$work/c/D.TXT"
+    check "a search for the disk's name and its files finds both" bash -c 'grep -q FOUND "$1" && grep -q FIND.COM "$1"' _ "$work/c/FIND.TXT"
     check "FluidSynth and its sounds" grep -qi 'fluidsynth\|MIDI.*synth' "$log"
     if [ "$arch" = x86_64 ]; then
         check "the picture's shader" bash -c 'grep -q "Loaded GLSL shader" "$1" && ! grep -iE "shader.*(error|fail|not found|unable)" "$1"' _ "$log"

@@ -1,0 +1,15 @@
+Subject: dos: a search for the volume label and files goes on after the label
+
+A program can ask for the label and all files with one search. The label was found first, and the search closed with it, so
+that the files after it were looked for in a search that no longer was. From DOSBox-X (1ed4df59c).
+
+--- a/src/dos/drive_local.cpp
++++ b/src/dos/drive_local.cpp
+@@ -1912,7 +1912,6 @@
+ 			//exists==true if the volume label matches the searchmask and the path is valid
+ 			if (WildFileCmp(dirCache.GetLabel(),tempDir)) {
+ 				dta.SetResult(dirCache.GetLabel(),dirCache.GetLabel(),0,0,0,0,DOS_ATTR_VOLUME);
+-                close_search();
+                 return true;
+ 			}
+ 		}
