@@ -122,6 +122,9 @@ for arch; do
     # a program that looks for everything with one search: the disk's name, and the files after it
     printf '\xb4\x4e\xb9\x3f\x00\xba\x2a\x01\xcd\x21\x72\x1c\xbe\x9e\x00\xac\x08\xc0\x74\x08\x88\xc2\xb4\x02\xcd\x21\xeb\xf3\xb2\x20\xb4\x02\xcd\x21\xb4\x4f\xcd\x21\xeb\xe2\xcd\x20\x2a\x2e\x2a\x00' > "$work/c/FIND.COM"
 
+    # sixteen bars from the top of the screen to its bottom, one in each colour of text, and then it waits for a key
+    printf '\xb8\x03\x00\xcd\x10\xb8\x00\xb8\x8e\xc0\x31\xff\x89\xf8\xd1\xe8\x31\xd2\xbb\x50\x00\xf7\xf3\x89\xd0\xb3\x05\xf6\xf3\x88\xc4\xb0\xdb\xab\x81\xff\xa0\x0f\x72\xe4\xb4\x01\xb9\x00\x20\xcd\x10\x31\xc0\xcd\x16\xcd\x20' > "$work/c/BARS.COM"
+
     # what DOS sees goes into files on its drive C
     if [ "$arch" = x86_64 ]; then root=$work soundfont=$box/soundfonts/GeneralUser-GS.sf2
     else root=/work soundfont=/dosbox-x/soundfonts/GeneralUser-GS.sf2; fi
@@ -152,7 +155,7 @@ echo done > done.txt
 T
     {
         cat "$work/test.conf"
-        [ "$arch" != x86_64 ] || printf 'pause\n'
+        [ "$arch" != x86_64 ] || printf 'bars\n'
         echo exit
     } > "$work/run.conf"
     log=$work/log.txt
@@ -166,7 +169,7 @@ T
             "$1/bin/dosbox-x" -conf "$2/run.conf" > "$2/log.txt" 2>&1 & pid=$!
             for _ in {1..90}; do
                 sleep 1; [ -e "$2/c/DONE.TXT" ] || continue
-                import -window root "$2/screen.png" && [ "$(convert "$2/screen.png" -unique-colors -format %w info:)" -gt 50 ] && break
+                import -window root "$2/screen.png" && python3 -I tests/bars.py "$2/screen.png" > "$2/bars.txt" 2>&1 && break
             done
             kill $pid; wait $pid' _ "$box" "$work"
     else
@@ -185,7 +188,7 @@ T
     check "FluidSynth and its sounds" grep -qi 'fluidsynth\|MIDI.*synth' "$log"
     if [ "$arch" = x86_64 ]; then
         check "the picture's shader" bash -c 'grep -q "Loaded GLSL shader" "$1" && ! grep -iE "shader.*(error|fail|not found|unable)" "$1"' _ "$log"
-        check "something is on the screen" bash -c '[ "$(convert "$1" -unique-colors -format %w info:)" -gt 50 ]' _ "$work/screen.png"
+        check "the screen has all of the picture, in its colours" python3 -I tests/bars.py "$work/screen.png"
         wait
         cat "$work/parts/"*
         ! grep -q ^FAIL "$work/parts/"* || fail=1
