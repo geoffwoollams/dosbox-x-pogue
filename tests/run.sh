@@ -107,6 +107,14 @@ for arch; do
     check "FEATURES" grep -qx 'embed keys nt controllers' "$box/FEATURES"
     check "libraries are looked for only where the system has them" bash -c 'it=$(readelf -dW "$1") && grep NEEDED <<< "$it" && ! grep -E "RPATH|RUNPATH" <<< "$it"' _ "$box/bin/dosbox-x"
 
+    # wine-pogue's own copy has its release in .release
+    if [ "$arch" = x86_64 ]; then
+        check "its release" bash -c '[[ $("$1/bin/dosbox-x" version) =~ ^dosbox-x-[0-9.]+-pogue[0-9] ]]' _ "$box"
+        mkdir -p "$work/wine-pogue/dosbox-x/bin"; cp "$box/bin/dosbox-x" "$work/wine-pogue/dosbox-x/bin/"; echo x > "$work/wine-pogue/dosbox-x/.release"
+        check "update of wine-pogue's own copy" [ "$("$work/wine-pogue/dosbox-x/bin/dosbox-x" update 2>&1; echo $?)" = "dosbox-x-pogue: this one belongs to wine-pogue, which updates it
+1" ]
+    fi
+
     # a file whose name and folder are 420 characters together
     long=$(printf 'long%.0s' {1..35})
     mkdir -p "$work/$long/$long"; echo long > "$work/$long/$long/$long.txt"

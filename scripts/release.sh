@@ -17,15 +17,15 @@ tests/run.sh $arches
 work=$(mktemp -d "$PWD/build/release.XXXXXX")
 trap 'rm -rf "${work:?}"' EXIT
 rm -rf "$out"; mkdir -p "$out"
-for arch in $arches; do cp dist/wine-pogue-dosbox-x-$arch.tar.xz "$out/"; done
+for arch in $arches; do cp dist/wine-pogue-dosbox-x-$arch.tar.xz "$out/dosbox-x-pogue-$arch.tar.xz"; done
 # The source as it was built, all of it: the repository has everything but the containers' packages
-name=dosbox-x-pogue-${tag#dosbox-x-}-source
+name=dosbox-x-pogue-source
 git archive --prefix="$name/" "$tag" | tar -C "$work" -xf -
 echo "$tag" > "$work/$name/VERSION"
 tar -C "$work" --owner=0 --group=0 --numeric-owner --mtime=@0 --sort=name -cf - "$name" | nice -n 19 xz -T0 -9 > "$out/$name.tar.xz"
 (cd "$out" && sha256sum -- *.tar.xz > SHA256SUMS && sha256sum -c --quiet SHA256SUMS)
 ls -l "$out"
 for each in dosbox-x:x86_64 ${arm64:+dosbox-x/arm64:aarch64}; do
-    file=wine-pogue-dosbox-x-${each#*:}.tar.xz
+    file=dosbox-x-pogue-${each#*:}.tar.xz
     echo "${each%:*} $tag $(sha256sum "$out/$file" | cut -d' ' -f1) 0 https://github.com/geoffwoollams/dosbox-x-pogue/releases/download/$tag/$file"
 done

@@ -30,6 +30,7 @@ sum=$(scripts/source-sum.sh)
 # (a container isn't bound to the processors this script is)
 cpus=$(taskset -cp $$ | sed 's/.*: //')
 jobs=${JOBS:-$(nproc)}
+release=$(cat VERSION 2>/dev/null || git describe --tags --always --dirty 2>/dev/null || echo dev)
 # each function in a section of its own, so that the linker leaves out those nobody uses
 sections='-ffunction-sections -fdata-sections'
 mkdir -p dist "build/src/fluidsynth-$fluidsynth"   # (or Docker makes the folder, as root)
@@ -45,6 +46,8 @@ for arch; do
         cp -a build/dosbox-x "build/$obj/tree"
         echo "$made" > "build/$obj/made-from"
     fi
+    header=build/$obj/tree/src/gui/pogue_release.h
+    echo "#define POGUE_RELEASE \"$release\"" | cmp -s - "$header" || echo "#define POGUE_RELEASE \"$release\"" > "$header"
     echo "== $arch: build/$obj.log"
     docker run --rm --init --network none --cpuset-cpus "$cpus" -u "$(id -u):$(id -g)" -e HOME=/tmp \
         -v "$PWD/build:/build" -v "$PWD/upstream/fluidsynth:/build/src/fluidsynth-$fluidsynth:ro" \

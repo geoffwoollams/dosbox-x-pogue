@@ -14,6 +14,7 @@ trap 'rm -rf "${work:?}"' EXIT
 cp -a upstream/dosbox-x "$work/a"
 for p in patches/*.patch; do patch -s -p1 -N --no-backup-if-mismatch -d "$work/a" < "$p"; done
 cp upstream/pogue-overlay/controllers/pogue_controllers.[ch] "$work/a/vs/sdl2/src/joystick/linux/"
+cp upstream/pogue-overlay/update/pogue_update.[ch] "$work/a/src/gui/"
 ln -s ../dosbox-x "$work/b"
 (cd "$work" && diff -ruN --no-dereference a b/) | sed -E 's|^(--- a/[^\t]*)\t.*|\1|; s|^\+\+\+ b//?([^\t]*)\t.*|+++ b/\1|; /^diff -ruN /d' > "$work/patch" || true
 [ -s "$work/patch" ] || { echo "nothing was changed" >&2; exit 1; }

@@ -13,12 +13,15 @@ sounds.
 
 ## Using it by itself
 
-It works without wine-pogue too, as DOSBox-X does, in a window of its own. Unpack `wine-pogue-dosbox-x-x86_64.tar.xz`
+It works without wine-pogue too, as DOSBox-X does, in a window of its own. Unpack `dosbox-x-pogue-x86_64.tar.xz`
 from the [releases](https://github.com/geoffwoollams/dosbox-x-pogue/releases), and start a game with
 
 ```
 XDG_DATA_HOME="$PWD/dosbox-x/share" dosbox-x/bin/dosbox-x -conf game.conf -fastlaunch -exit GAME.EXE
 ```
+
+`dosbox-x/bin/dosbox-x update` gets the newest release and puts it in place of this one; saves and settings stay. wine-pogue
+updates the copy it has by itself.
 
 `XDG_DATA_HOME` is where it finds its shaders. `game.conf` has the settings, such as these for the CRT look and the music:
 
@@ -74,7 +77,7 @@ authors of the shaders and fonts that come with it.
 DOSBox-X is by [the DOSBox Team and the DOSBox-X Team](upstream/dosbox-x/CREDITS.md), under the GPL 2 or later, with parts under the GPL 3
 and one, RetroWave, under the GNU Affero GPL 3 or later, so dosbox-x-pogue as a whole is under the GPL 3 ([LICENSE](LICENSE)). DOS/32A, in
 drive Z, is a program of its own with its own licence: this product uses DOS/32 Advanced DOS Extender technology.
-[pogue-overlay](https://github.com/geoffwoollams/pogue-overlay)'s part for controllers is under the GNU LGPL 3 or later. A release has the
+[pogue-overlay](https://github.com/geoffwoollams/pogue-overlay)'s parts for controllers and the update are under the GNU LGPL 3 or later. A release has the
 licences in `LICENSES`, and the source it is built from beside it.
 
 One term is added under section 7(b) of the GPL 3: the attribution **"Based on dosbox-x-pogue by Geoff Woollams,
