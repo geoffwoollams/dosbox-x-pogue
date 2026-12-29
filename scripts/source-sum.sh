@@ -4,5 +4,5 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 {
     cat upstream.txt patches/*.patch scripts/prepare.sh
-    find upstream/dosbox-x upstream/fluidsynth -type f -printf '%P %s %T@\n' | LC_ALL=C sort
+    find upstream/dosbox-x upstream/fluidsynth upstream/pogue-overlay -type f -printf '%P %s %T@\n' | LC_ALL=C sort
 } | sha256sum | cut -d' ' -f1

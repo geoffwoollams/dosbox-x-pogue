@@ -104,7 +104,7 @@ for arch; do
     check "the archive has the same files" bash -c 'diff <(tar -tf "$1" | sed "s|/$||" | sort) <(cd "$2/.." && find dosbox-x | sort)' _ \
         "dist/wine-pogue-dosbox-x-$arch.tar.xz" "$box"
     check "the archive matches its checksum" bash -c 'cd dist && sha256sum -c "$1"' _ "wine-pogue-dosbox-x-$arch.tar.xz.sha256"
-    check "FEATURES" grep -qx 'embed keys nt' "$box/FEATURES"
+    check "FEATURES" grep -qx 'embed keys nt controllers' "$box/FEATURES"
     check "libraries are looked for only where the system has them" bash -c 'it=$(readelf -dW "$1") && grep NEEDED <<< "$it" && ! grep -E "RPATH|RUNPATH" <<< "$it"' _ "$box/bin/dosbox-x"
 
     # a file whose name and folder are 420 characters together

@@ -1,0 +1,452 @@
+Subject: joystick: only the controllers that are this game's, and those plugged in later
+
+A start of a game can be given controllers of its own, which reach it whatever window is in front and no other game, and the
+others are for the game used last. pogue_controllers.c, which SDL is built with, knows from Pogue which is which: SDL drops what
+comes from a controller that isn't this game's now, lets go of what was held on it, and the mapper's joysticks are the first
+ones no other game was given. Only with POGUE_START or POGUE_CONTROLLERS in the environment.
+
+The controllers were looked for once, at the start. One that is unplugged now works again when it is back, and the first one that is
+plugged in later works too, with the same keys.
+
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -6416,7 +6416,8 @@
+     int time = GetTicks();
+     if (time - poll_delay > 20) {
+         poll_delay = time;
+-        if (sdl.num_joysticks > 0)
++        /* wine-pogue: also without one yet, which may be plugged in later */
++        if (SDL_WasInit(SDL_INIT_JOYSTICK))
+         {
+             SDL_JoystickUpdate();
+             MAPPER_UpdateJoysticks();
+--- a/src/gui/sdl_mapper.cpp
++++ b/src/gui/sdl_mapper.cpp
+@@ -315,6 +315,7 @@
+ static const char* LabelHold = "Hold";
+ 
+ static bool initjoy=true;
++static bool stick_may_come=false; /* wine-pogue: the joystick type is to be found out, and there was no controller yet */
+ static int cpage=1, maxpage=1;
+ 
+ static void                                     SetActiveEvent(CEvent * event);
+@@ -1819,6 +1820,15 @@
+     uint8_t dir;
+ };
+ 
++/* wine-pogue: the controllers by their numbers, without those another game was given. -1: there aren't as many */
++extern "C" SDL_bool SDL_PogueJoystickIsAnothers(int device_index);
++extern "C" Uint32 SDL_PogueJoystickNews(void);
++static int pogue_stick(Bitu number) {
++    for (int d = 0; d < SDL_NumJoysticks(); d++)
++        if (!SDL_PogueJoystickIsAnothers(d) && number-- == 0) return d;
++    return -1;
++}
++
+ class CStickBindGroup : public  CBindGroup {
+ public:
+     CStickBindGroup(Bitu _stick,Bitu _emustick,bool _dummy=false) : CBindGroup (){
+@@ -1859,12 +1869,47 @@
+         emulated_hats=0;
+         JOYSTICK_Enable(emustick,true);
+ 
+-        sdl_joystick=SDL_JoystickOpen((int)_stick);
++        sdl_joystick=SDL_JoystickOpen(pogue_stick(_stick));
+         if (sdl_joystick==NULL) {
+             button_wrap=emulated_buttons;
+             return;
+         }
++        LookAtJoystick();
++
++        // fetching these at every call simply freezes DOSBox at times so we do it once
++        // (game tested : Terminal Velocity @ joystick calibration page)
++        joy1dz1 = static_cast<float>(GetAxisDeadzone(0, 0));
++        joy1rs1 = static_cast<float>(GetAxisResponse(0, 0));
++        joy1dz2 = static_cast<float>(GetAxisDeadzone(0, 1));
++        joy1rs2 = static_cast<float>(GetAxisResponse(0, 1));
++        joy2dz1 = static_cast<float>(GetAxisDeadzone(1, 0));
++        joy2rs1 = static_cast<float>(GetAxisResponse(1, 0));
++    }
++
++    /* wine-pogue: the controller was unplugged: the first one that isn't another game's or player's takes its place, which is
++       the same one as it is plugged in again */
++    void FindJoystickAgain(void) {
++        if (is_dummy || (sdl_joystick!=NULL && SDL_JoystickGetAttached(sdl_joystick))) return;
++        for (Bitu n=0; ; n++) {
++            int index=pogue_stick(n);
++            if (index<0) return;
++            bool other=false;
++            for (Bitu i=0; i<mapper.sticks.num_groups; i++)
++                other |= SDL_JoystickInstanceID(mapper.sticks.stick[i]->sdl_joystick)==SDL_JoystickGetDeviceInstanceID(index);
++            if (other) continue;
++            SDL_Joystick *found=SDL_JoystickOpen(index);
++            if (found==NULL) continue;
++            if (sdl_joystick!=NULL) SDL_JoystickClose(sdl_joystick);
++            sdl_joystick=found;
++            LookAtJoystick();
++#if defined(C_SDL2)
++            quit_view=view_button=-2;
++#endif
++            return;
++        }
++    }
+ 
++    void LookAtJoystick(void) {
+         axes=(Bitu)SDL_JoystickNumAxes(sdl_joystick);
+         if (axes > MAXAXIS) axes = MAXAXIS;
+         axes_cap=emulated_axes;
+@@ -1885,19 +1930,10 @@
+         if (button_wrap > MAXBUTTON) button_wrap = MAXBUTTON;
+ 
+ #if defined(C_SDL2)
+-        LOG_MSG("Using joystick %s with %d axes, %d buttons and %d hat(s)",SDL_JoystickNameForIndex((int)stick),(int)axes,(int)buttons,(int)hats);
++        LOG_MSG("Using joystick %s with %d axes, %d buttons and %d hat(s)",SDL_JoystickName(sdl_joystick),(int)axes,(int)buttons,(int)hats);
+ #else
+         LOG_MSG("Using joystick %s with %d axes, %d buttons and %d hat(s)",SDL_JoystickName((int)stick),(int)axes,(int)buttons,(int)hats);
+ #endif
+-
+-        // fetching these at every call simply freezes DOSBox at times so we do it once
+-        // (game tested : Terminal Velocity @ joystick calibration page)
+-        joy1dz1 = static_cast<float>(GetAxisDeadzone(0, 0));
+-        joy1rs1 = static_cast<float>(GetAxisResponse(0, 0));
+-        joy1dz2 = static_cast<float>(GetAxisDeadzone(0, 1));
+-        joy1rs2 = static_cast<float>(GetAxisResponse(0, 1));
+-        joy2dz1 = static_cast<float>(GetAxisDeadzone(1, 0));
+-        joy2rs1 = static_cast<float>(GetAxisResponse(1, 0));
+     }
+     virtual ~CStickBindGroup() {
+         SDL_JoystickClose(sdl_joystick);
+@@ -2243,7 +2279,7 @@
+     }
+     const char * BindStart(void) override {
+ #if defined(C_SDL2)
+-        if (sdl_joystick!=NULL) return SDL_JoystickNameForIndex((int)stick);
++        if (sdl_joystick!=NULL) return SDL_JoystickName(sdl_joystick);
+ #else
+         if (sdl_joystick!=NULL) return SDL_JoystickName((int)stick);
+ #endif
+@@ -5335,7 +5371,7 @@
+     mapper.sticks.num=0;
+     mapper.sticks.num_groups=0;
+     if (joytype != JOY_NONE) {
+-        mapper.sticks.num=(Bitu)SDL_NumJoysticks();
++        while (pogue_stick(mapper.sticks.num)>=0) mapper.sticks.num++;
+         LOG(LOG_MISC,LOG_DEBUG)("Joystick type != none, SDL reports %u sticks",(unsigned int)mapper.sticks.num);
+         if (joytype==JOY_AUTO) {
+             // try to figure out what joystick type to select
+@@ -5344,7 +5380,7 @@
+                 // more than one joystick present; if all are acceptable use 2axis
+                 // to allow emulation of two joysticks
+                 bool first_usable=false;
+-                SDL_Joystick* tmp_stick1=SDL_JoystickOpen(0);
++                SDL_Joystick* tmp_stick1=SDL_JoystickOpen(pogue_stick(0));
+                 if (tmp_stick1) {
+                     if ((SDL_JoystickNumAxes(tmp_stick1)>1) || (SDL_JoystickNumButtons(tmp_stick1)>0)) {
+                         first_usable=true;
+@@ -5352,7 +5388,7 @@
+                     SDL_JoystickClose(tmp_stick1);
+                 }
+                 bool second_usable=false;
+-                SDL_Joystick* tmp_stick2=SDL_JoystickOpen(1);
++                SDL_Joystick* tmp_stick2=SDL_JoystickOpen(pogue_stick(1));
+                 if (tmp_stick2) {
+                     if ((SDL_JoystickNumAxes(tmp_stick2)>1) || (SDL_JoystickNumButtons(tmp_stick2)>0)) {
+                         second_usable=true;
+@@ -5375,7 +5411,7 @@
+             } else if (mapper.sticks.num) {
+                 // one joystick present; if it is acceptable use 4axis
+                 joytype=JOY_NONE;
+-                SDL_Joystick* tmp_stick1=SDL_JoystickOpen(0);
++                SDL_Joystick* tmp_stick1=SDL_JoystickOpen(pogue_stick(0));
+                 if (tmp_stick1) {
+                     if ((SDL_JoystickNumAxes(tmp_stick1)>0) || (SDL_JoystickNumButtons(tmp_stick1)>0)) {
+                         joytype=JOY_4AXIS;
+@@ -5384,6 +5420,7 @@
+                 }
+             } else {
+                 joytype=JOY_NONE;
++                stick_may_come=true;
+             }
+         }
+         initjoy=false;
+@@ -5443,7 +5480,26 @@
+ }
+ 
+ #if defined (REDUCE_JOYSTICK_POLLING)
++void MAPPER_ReleaseAllKeys(void);
++
+ void MAPPER_UpdateJoysticks(void) {
++    /* wine-pogue: a controller was plugged in or is this game's again */
++    static Uint32 news=0;
++    if (news!=SDL_PogueJoystickNews()) {
++        news=SDL_PogueJoystickNews();
++        for (Bitu i=0; i<mapper.sticks.num_groups; i++) mapper.sticks.stick[i]->FindJoystickAgain();
++        if (stick_may_come && mapper.sticks.num_groups==0 && pogue_stick(0)>=0) {
++            /* the first one there is: its keys and buttons are read from the mapper file again */
++            stick_may_come=false;
++            joytype=JOY_AUTO;
++            MAPPER_ReleaseAllKeys();
++            ClearAllBinds();
++            for (CBindGroup *group : bindgroups) delete group;
++            bindgroups.clear();
++            initjoy=true;
++            MAPPER_Init();
++        }
++    }
+     for (Bitu i=0; i<mapper.sticks.num_groups; i++) {
+         mapper.sticks.stick[i]->UpdateJoystick();
+     }
+--- a/vs/sdl2/src/events/SDL_keyboard.c
++++ b/vs/sdl2/src/events/SDL_keyboard.c
+@@ -27,6 +27,7 @@
+ #include "SDL_events.h"
+ #include "SDL_events_c.h"
+ #include "../video/SDL_sysvideo.h"
++#include "../joystick/SDL_joystick_c.h"
+ #include "scancodes_ascii.h"
+ 
+ /* #define DEBUG_KEYBOARD */
+@@ -799,6 +800,7 @@
+     }
+ 
+     keyboard->focus = window;
++    SDL_PogueControllersWindow(window != NULL ? SDL_TRUE : SDL_FALSE);
+ 
+     if (keyboard->focus) {
+         SDL_SendWindowEvent(keyboard->focus, SDL_WINDOWEVENT_FOCUS_GAINED,
+--- a/vs/sdl2/src/joystick/SDL_joystick.c
++++ b/vs/sdl2/src/joystick/SDL_joystick.c
+@@ -35,6 +35,8 @@
+ #endif
+ #include "../video/SDL_sysvideo.h"
+ #include "hidapi/SDL_hidapijoystick_c.h"
++#include "SDL_joystick_c.h"
++#include "linux/pogue_controllers.h"
+ 
+ /* This is included in only one place because it has a large static list of controllers */
+ #include "controller_type.h"
+@@ -51,6 +53,12 @@
+ #include "./virtual/SDL_virtualjoystick_c.h"
+ #endif
+ 
++/* wine-pogue: see SDL_PogueControllersInit */
++static PogueControllers *pogue_controllers = NULL;
++static Uint32 pogue_joystick_news = 0;
++static void SDL_PogueControllersInit(void);
++static void SDL_PogueJoystickLook(SDL_Joystick *joystick);
++
+ static SDL_JoystickDriver *SDL_joystick_drivers[] = {
+ #ifdef SDL_JOYSTICK_HIDAPI /* Before WINDOWS_ driver, as WINDOWS wants to check if this driver is handling things */
+     &SDL_HIDAPI_JoystickDriver,
+@@ -641,6 +649,7 @@
+                         SDL_JoystickAllowBackgroundEventsChanged, NULL);
+ 
+     SDL_InitSteamVirtualGamepadInfo();
++    SDL_PogueControllersInit();
+ 
+     status = -1;
+     for (i = 0; i < SDL_arraysize(SDL_joystick_drivers); ++i) {
+@@ -888,6 +897,9 @@
+     /* Link the joystick in the list */
+     joystick->next = SDL_joysticks;
+     SDL_joysticks = joystick;
++    if (pogue_controllers) {
++        SDL_PogueJoystickLook(joystick);
++    }
+ 
+     /* send initial battery event */
+     initial_power_level = joystick->epowerlevel;
+@@ -1665,6 +1677,8 @@
+ #endif
+ 
+     SDL_QuitSteamVirtualGamepadInfo();
++    pogue_controllers_free(pogue_controllers);
++    pogue_controllers = NULL;
+ 
+     SDL_DelHintCallback(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,
+                         SDL_JoystickAllowBackgroundEventsChanged, NULL);
+@@ -1686,9 +1700,81 @@
+     SDL_UnlockJoysticks();
+ }
+ 
++/* wine-pogue: which of the games that are open a controller is for (linux/pogue_controllers.h). A start of a game can be given
++   controllers of its own, and the others are for the game used last. One that isn't this game's now is as one nobody touches.
++   Only when Pogue, or whoever starts the game, says that it goes by this: POGUE_START or POGUE_CONTROLLERS. */
++static void SDL_PogueControllersInit(void)
++{
++    const char *start = SDL_getenv("POGUE_START"), *rule = SDL_getenv("POGUE_CONTROLLERS");
++
++    if (!pogue_controllers && ((start && *start) || (rule && *rule))) {
++        pogue_controllers = pogue_controllers_new(NULL);
++        SDL_PogueControllersWindow(SDL_GetKeyboardFocus() != NULL);
++    }
++}
++
++/* Drawn in another program's window, it is that program that says whether it is in front */
++void SDL_PogueControllersWindow(SDL_bool front)
++{
++    const char *embedded = SDL_getenv("SDL_POGUE_EMBED_WINDOW");
++
++    if (pogue_controllers && !(embedded && *embedded) && (front || SDL_HasWindows())) {
++        pogue_controllers_window(pogue_controllers, front);
++    }
++}
++
++/* Whether another start was given it, and grows with every change of that, and of what is plugged in: for the program */
++SDL_bool SDL_PogueJoystickIsAnothers(int device_index)
++{
++    const char *path = pogue_controllers ? SDL_JoystickPathForIndex(device_index) : NULL;
++
++    return (path && pogue_controllers_ask(pogue_controllers, NULL, path) == POGUE_CONTROLLERS_ELSEWHERE) ? SDL_TRUE : SDL_FALSE;
++}
++
++Uint32 SDL_PogueJoystickNews(void)
++{
++    return pogue_joystick_news;
++}
++
++static void SDL_PogueJoystickLook(SDL_Joystick *joystick)
++{
++    SDL_bool away = (joystick->path && !pogue_controllers_mine(pogue_controllers, joystick->path)) ? SDL_TRUE : SDL_FALSE;
++    Uint8 held[sizeof(joystick->pogue_held)];
++    int i;
++
++    if (away == joystick->pogue_away) {
++        return;
++    }
++    if (away) {
++        SDL_zeroa(held);
++        for (i = 0; i < joystick->nbuttons && i < (int)sizeof(held) * 8; i++) {
++            if (joystick->buttons[i]) {
++                held[i / 8] |= 1 << (i % 8);
++            }
++        }
++        for (i = 0; i < joystick->naxes && i < SDL_arraysize(joystick->pogue_axes); i++) {
++            joystick->pogue_axes[i] = joystick->axes[i].value;
++            if (joystick->axes[i].has_initial_value) {
++                joystick->pogue_axes_seen |= 1 << i;
++            }
++        }
++        SDL_PrivateJoystickForceRecentering(joystick);
++        SDL_memcpy(joystick->pogue_held, held, sizeof(held));
++        joystick->pogue_away = SDL_TRUE;
++    } else {
++        /* the sticks are where they are */
++        joystick->pogue_away = SDL_FALSE;
++        for (i = 0; i < joystick->naxes && i < SDL_arraysize(joystick->pogue_axes); i++) {
++            if (joystick->pogue_axes_seen & (1 << i)) {
++                SDL_PrivateJoystickAxis(joystick, i, joystick->pogue_axes[i]);
++            }
++        }
++    }
++}
++
+ static SDL_bool SDL_PrivateJoystickShouldIgnoreEvent(void)
+ {
+-    if (SDL_joystick_allows_background_events) {
++    if (SDL_joystick_allows_background_events || (pogue_controllers && pogue_controllers_background(pogue_controllers))) {
+         return SDL_FALSE;
+     }
+ 
+@@ -1764,6 +1850,7 @@
+     if (SDL_JoysticksQuitting()) {
+         return;
+     }
++    pogue_joystick_news++;
+ 
+     if (SDL_GetDriverAndJoystickIndex(device_index, &driver, &driver_device_index)) {
+         player_index = driver->GetDeviceSteamVirtualGamepadSlot(driver_device_index);
+@@ -1963,6 +2050,14 @@
+         info->sending_initial_value = SDL_FALSE;
+     }
+ 
++    if (axis < SDL_arraysize(joystick->pogue_axes) && joystick->pogue_away) {
++        joystick->pogue_axes[axis] = value;
++        joystick->pogue_axes_seen |= 1 << axis;
++    }
++    if (joystick->pogue_away) {
++        return 0;
++    }
++
+     /* We ignore events if we don't have keyboard focus, except for centering
+      * events.
+      */
+@@ -2002,7 +2097,7 @@
+     if (hat >= joystick->nhats) {
+         return 0;
+     }
+-    if (value == joystick->hats[hat]) {
++    if (value == joystick->hats[hat] || joystick->pogue_away) {
+         return 0;
+     }
+ 
+@@ -2040,7 +2135,7 @@
+     SDL_AssertJoysticksLocked();
+ 
+     /* Make sure we're not getting garbage events */
+-    if (ball >= joystick->nballs) {
++    if (ball >= joystick->nballs || joystick->pogue_away) {
+         return 0;
+     }
+ 
+@@ -2096,6 +2191,20 @@
+     if (button >= joystick->nbuttons) {
+         return 0;
+     }
++    if (button / 8 < (int)sizeof(joystick->pogue_held)) {
++        Uint8 *held = &joystick->pogue_held[button / 8], bit = 1 << (button % 8);
++        if (state == SDL_RELEASED) {
++            *held &= ~bit;
++        } else if (joystick->pogue_away) {
++            *held |= bit;
++        }
++        if (*held & bit) {
++            return 0;
++        }
++    }
++    if (joystick->pogue_away && state == SDL_PRESSED) {
++        return 0;
++    }
+     if (state == joystick->buttons[button]) {
+         return 0;
+     }
+@@ -2177,6 +2286,13 @@
+         SendSteamHandleUpdateEvents();
+     }
+ 
++    if (pogue_controllers && pogue_controllers_changed(pogue_controllers)) {
++        pogue_joystick_news++;
++        for (joystick = SDL_joysticks; joystick; joystick = joystick->next) {
++            SDL_PogueJoystickLook(joystick);
++        }
++    }
++
+ #ifdef SDL_JOYSTICK_HIDAPI
+     /* Special function for HIDAPI devices, as a single device can provide multiple SDL_Joysticks */
+     HIDAPI_UpdateDevices();
+--- a/vs/sdl2/src/joystick/SDL_joystick_c.h
++++ b/vs/sdl2/src/joystick/SDL_joystick_c.h
+@@ -39,6 +39,8 @@
+ 
+ /* Initialization and shutdown functions */
+ extern int SDL_JoystickInit(void);
++/* wine-pogue: whether the program's window is in front (SDL_joystick.c) */
++extern void SDL_PogueControllersWindow(SDL_bool front);
+ extern void SDL_JoystickQuit(void);
+ 
+ /* Return whether the joystick system is currently initialized */
+--- a/vs/sdl2/src/joystick/SDL_sysjoystick.h
++++ b/vs/sdl2/src/joystick/SDL_sysjoystick.h
+@@ -127,6 +127,12 @@
+ 
+     struct joystick_hwdata *hwdata _guarded; /* Driver dependent information */
+ 
++    /* wine-pogue: another game's now (SDL_joystick.c), and what was seen of it meanwhile */
++    SDL_bool pogue_away _guarded;
++    Uint8 pogue_held[32] _guarded; /* the buttons that were held as it came: they count from the next press */
++    Sint16 pogue_axes[16] _guarded;
++    Uint16 pogue_axes_seen _guarded;
++
+     int ref_count _guarded; /* Reference count for multiple opens */
+ 
+     struct _SDL_Joystick *next _guarded; /* pointer to next joystick we have allocated */

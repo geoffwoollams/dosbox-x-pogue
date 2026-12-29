@@ -118,11 +118,13 @@ for arch; do
     install -m 644 upstream/generaluser-gs/GeneralUser-GS.sf2 "$out/soundfonts/"
     # winevdm goes by these: "embed", drawing inside its window (patches/0001), "keys", pressing the keys it asks for
     # (0014: the shut down keys of a Windows the PC boots), and "nt", what Windows NT needs (0030 to 0032)
-    echo embed keys nt > "$out/FEATURES"
+    echo embed keys nt controllers > "$out/FEATURES"
     printf 'DOSBox-X %s (%s)\nFluidSynth %s\nGeneralUser GS %s\n' "$dosbox" "$commit" "$fluidsynth" "$soundfont" > "$out/VERSION"
     install -m 644 upstream/dosbox-x/COPYING "$out/LICENSES/DOSBox-X.txt"
     install -m 644 NOTICE "$out/LICENSES/dosbox-x-pogue-NOTICE.txt"
     install -m 644 LICENSE "$out/LICENSES/dosbox-x-pogue-GPL-3.txt"
+    install -m 644 upstream/pogue-overlay/NOTICE "$out/LICENSES/pogue-overlay-NOTICE.txt"
+    install -m 644 upstream/pogue-overlay/COPYING.LIB "$out/LICENSES/pogue-overlay-LGPL-3.txt"
     install -m 644 upstream/fluidsynth/LICENSE "$out/LICENSES/FluidSynth.txt"
     install -m 644 upstream/generaluser-gs/documentation/LICENSE.txt "$out/LICENSES/GeneralUser-GS.txt"
     install -m 644 licences/DOS32A.txt licences/Neko-Project-II.txt licences/Shinonome.txt "$out/LICENSES/"

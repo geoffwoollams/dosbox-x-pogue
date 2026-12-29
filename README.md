@@ -51,6 +51,7 @@ without half-width katakana.
   keyboard.
 - A controller plays games made for the keyboard and games made for a joystick, and a press never counts twice. View with the D-pad
   types 1 to 4, for the questions old games start with.
+- Two games at once can have a controller each, and one that is plugged in while a game runs works too.
 - Windows 3.x to ME and Windows NT shut down properly when their window closes, wake from standby, and keep the mouse and the
   keyboard while they have them. Windows NT 3.1 to 4.0 install from their CDs, and start.
 - A CRT look for flat screens, `crt-lottes-flat`, and looks with sharp pixels that are all equally large, `pixel_perfect` and
@@ -72,7 +73,8 @@ authors of the shaders and fonts that come with it.
 
 DOSBox-X is by [the DOSBox Team and the DOSBox-X Team](upstream/dosbox-x/CREDITS.md), under the GPL 2 or later, with parts under the GPL 3
 and one, RetroWave, under the GNU Affero GPL 3 or later, so dosbox-x-pogue as a whole is under the GPL 3 ([LICENSE](LICENSE)). DOS/32A, in
-drive Z, is a program of its own with its own licence: this product uses DOS/32 Advanced DOS Extender technology. A release has the
+drive Z, is a program of its own with its own licence: this product uses DOS/32 Advanced DOS Extender technology.
+[pogue-overlay](https://github.com/geoffwoollams/pogue-overlay)'s part for controllers is under the GNU LGPL 3 or later. A release has the
 licences in `LICENSES`, and the source it is built from beside it.
 
 One term is added under section 7(b) of the GPL 3: the attribution **"Based on dosbox-x-pogue by Geoff Woollams,
