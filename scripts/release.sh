@@ -11,9 +11,8 @@ tag=${1:?which tag?} out=dist/$1
 version=$(sed -n 's/^dosbox=\([^ ]*\) .*/\1/p' scripts/build.sh)
 [[ $tag =~ ^dosbox-x-"$version"-pogue[0-9]+$ ]] || { echo "the tag of a build of DOSBox-X $version is dosbox-x-$version-pogue<N>" >&2; exit 2; }
 [ "$(git describe --tags --always --dirty)" = "$tag" ] || { echo "not a clean checkout of $tag" >&2; exit 1; }
-for f in release_deltas.py make_delta.py apply_delta.c pogue_update.c pogue_update.h zstddeclib.c; do
-    [ -e upstream/pogue-overlay/update/$f ] || { echo "upstream/pogue-overlay is too old: it has no update/$f" >&2; exit 1; }
-done
+[ -x upstream/pogue-overlay/update/release_deltas.py ] || { echo "upstream/pogue-overlay is too old: it has no update/release_deltas.py" >&2; exit 1; }
+upstream/pogue-overlay/update/release_deltas.py --check || exit 1
 scripts/prepare.sh
 scripts/build.sh $arches
 tests/run.sh $arches
