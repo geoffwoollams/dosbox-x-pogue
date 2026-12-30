@@ -70,6 +70,7 @@ lzma src/libs/libchdr/lzma/LICENSE
 zstd src/libs/libchdr/zstd/LICENSE
 sha1 src/libs/mt32/sha1/license.txt
 LIST
+show "zstd's decoder, in pogue-overlay's update" < upstream/pogue-overlay/update/zstd-LICENSE
 while read -r name file; do notice "$source/$file" | show "$name"; done <<'LIST'
 RetroWaveLib src/hardware/RetroWaveLib/RetroWave.c
 esfmu src/hardware/esfmu/esfm.c

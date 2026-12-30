@@ -12,7 +12,7 @@ for p in patches/*.patch; do
     patch -s -p1 -N --no-backup-if-mismatch -d "$new" < "$p" || { echo "$p doesn't fit" >&2; exit 1; }
 done
 cp upstream/pogue-overlay/controllers/pogue_controllers.[ch] "$new/vs/sdl2/src/joystick/linux/"
-cp upstream/pogue-overlay/update/pogue_update.[ch] "$new/src/gui/"
+cp upstream/pogue-overlay/update/{pogue_update.[ch],zstddeclib.c} "$new/src/gui/"
 rm -rf build/dosbox-x
 mv "$new" build/dosbox-x
 scripts/source-sum.sh > build/dosbox-x.sum
