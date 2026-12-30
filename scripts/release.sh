@@ -11,6 +11,9 @@ tag=${1:?which tag?} out=dist/$1
 version=$(sed -n 's/^dosbox=\([^ ]*\) .*/\1/p' scripts/build.sh)
 [[ $tag =~ ^dosbox-x-"$version"-pogue[0-9]+$ ]] || { echo "the tag of a build of DOSBox-X $version is dosbox-x-$version-pogue<N>" >&2; exit 2; }
 [ "$(git describe --tags --always --dirty)" = "$tag" ] || { echo "not a clean checkout of $tag" >&2; exit 1; }
+for f in release_deltas.py make_delta.py apply_delta.c pogue_update.c pogue_update.h zstddeclib.c; do
+    [ -e upstream/pogue-overlay/update/$f ] || { echo "upstream/pogue-overlay is too old: it has no update/$f" >&2; exit 1; }
+done
 scripts/prepare.sh
 scripts/build.sh $arches
 tests/run.sh $arches
@@ -23,10 +26,11 @@ name=dosbox-x-pogue-source
 git archive --prefix="$name/" "$tag" | tar -C "$work" -xf -
 echo "$tag" > "$work/$name/VERSION"
 tar -C "$work" --owner=0 --group=0 --numeric-owner --mtime=@0 --sort=name -cf - "$name" | nice -n 19 xz -T0 -9 > "$out/$name.tar.xz"
-# the deltas from the release before, and SHA256SUMS
-upstream/pogue-overlay/update/release_deltas.py dosbox-x-pogue "$tag" "$out" dosbox-x-pogue-x86_64.tar.xz ${arm64:+dosbox-x-pogue-aarch64.tar.xz}
-ls -l "$out"
 for each in dosbox-x:x86_64 ${arm64:+dosbox-x/arm64:aarch64}; do
     file=dosbox-x-pogue-${each#*:}.tar.xz
     echo "${each%:*} $tag $(sha256sum "$out/$file" | cut -d' ' -f1) 0 https://github.com/geoffwoollams/dosbox-x-pogue/releases/download/$tag/$file"
-done
+done > "$work/list"
+# the deltas from the release before, SHA256SUMS, and the list's lines about what is in each .xz
+upstream/pogue-overlay/update/release_deltas.py dosbox-x-pogue "$tag" "$out" dosbox-x-pogue-x86_64.tar.xz ${arm64:+dosbox-x-pogue-aarch64.tar.xz} --list "$work/list"
+ls -l "$out"
+cat "$work/list"
