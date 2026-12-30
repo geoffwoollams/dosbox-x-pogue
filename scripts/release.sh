@@ -23,7 +23,8 @@ name=dosbox-x-pogue-source
 git archive --prefix="$name/" "$tag" | tar -C "$work" -xf -
 echo "$tag" > "$work/$name/VERSION"
 tar -C "$work" --owner=0 --group=0 --numeric-owner --mtime=@0 --sort=name -cf - "$name" | nice -n 19 xz -T0 -9 > "$out/$name.tar.xz"
-(cd "$out" && sha256sum -- *.tar.xz > SHA256SUMS && sha256sum -c --quiet SHA256SUMS)
+# the deltas from the release before, and SHA256SUMS
+upstream/pogue-overlay/update/release_deltas.py dosbox-x-pogue "$tag" "$out" dosbox-x-pogue-x86_64.tar.xz ${arm64:+dosbox-x-pogue-aarch64.tar.xz}
 ls -l "$out"
 for each in dosbox-x:x86_64 ${arm64:+dosbox-x/arm64:aarch64}; do
     file=dosbox-x-pogue-${each#*:}.tar.xz
