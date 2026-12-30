@@ -1,0 +1,20 @@
+Subject: sdlmain: Windows 3.x shuts down with programs open
+
+winevdm shuts Windows 3.x down with Alt+F4 and Enter, which are for Program Manager and its question. With another program in
+front, Alt+F4 closed that one, and Enter started the program chosen in Program Manager: with File Manager both open and
+chosen, it closed and opened again, and Windows never ended. Program Manager is now brought to the front first, with the Task
+List, and closing it ends Windows with whatever is open. A program with unsaved work asks about it, as before.
+
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -1656,6 +1656,10 @@
+             pogue_off_on_standby = true;
+             pogue_keys.erase(0, 12);
+         }
++        /* Windows 3.x's: Alt+F4 closed whichever program was in front, and the Enter meant for Program Manager's question then
++           started the program chosen in it, each time again. Program Manager comes to the front first, by its letter in the
++           Task List; Windows asks the other programs itself as it ends */
++        if (pogue_keys == "alt+f4 wait enter") pogue_keys = "ctrl+esc wait p enter wait alt+f4 wait enter";
+         /* a Windows the player put on standby (APM suspend) is woken first, as a key would, and given time to wake */
+         extern bool pogue_apm_suspended;
+         if (pogue_apm_suspended) {

@@ -1,0 +1,285 @@
+Subject: sdlmain, mapper, SDL2 x11: the in-game menu keeps its input from the game
+
+DOSBox-X reads the keyboard, mouse and controllers beside the in-game menu. The Shift+Esc that opens the menu reached the
+game too, which went back a screen or quit, and so did the key or button that closed the menu, for as long as it was held.
+A mouse button let go in the menu stayed pressed in the game.
+
+From that Escape until the menu has closed, nothing reaches the game now: not what comes in the moment before the game
+stops, nor what is still held when the menu closes, until it is let go. What was held when the menu opens is let go for the
+game. A stick goes on from where it is. When no menu opens within a second, the game has its input back; with WINE_OVERLAY=0
+the game has no menu, and Shift+Esc stays its own.
+
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -1829,6 +1829,107 @@
+ }
+ 
+ #if defined(C_SDL2)
++/* wine-pogue: the in-game menu has the input from the Shift+Esc that opens it until it has closed. DOSBox-X reads the same
++   keys, mouse and controllers, and must keep them from the game: the Escape, whatever comes before the game stops, and what
++   is still held when the menu closes (the key or button that closed it), until it is let go. What was held when the menu
++   opens is let go for the game, which doesn't see it happen later. */
++extern "C" void SDL_PogueEmbedKeysHeld(Uint8 *held) __attribute__((weak));
++void MAPPER_HoldBackSticks(bool hold);
++uint8_t Mouse_GetButtonState(void);
++static bool pogue_input_kept = false;       /* the menu has the input */
++static Uint32 pogue_menu_asked = 0;         /* when Shift+Esc was pressed, until the menu is open */
++static Uint8 pogue_keys_kept[SDL_NUM_SCANCODES]; /* 2, and 1 once the keyboard says that it was let go */
++static bool pogue_any_key_kept = false;
++static Uint32 pogue_buttons_kept = 0;
++
++/* whether Shift+Esc opens a menu: in winevdm's window, unless the game has none (WINE_OVERLAY=0) */
++static bool PogueHasMenu(void) {
++    const char *menu = SDL_getenv("WINE_OVERLAY");
++    return SDL_getenv("SDL_POGUE_EMBED_WINDOW") && !(menu && !strcmp(menu, "0"));
++}
++
++static void PogueInputUpdate(void) {
++    static const Sint32 opens_within = 1000;
++    Uint8 held[SDL_NUM_SCANCODES] = { 0 };
++    bool keep;
++
++    if (PogueMenuOpen() || (pogue_menu_asked && (Sint32)(SDL_GetTicks() - pogue_menu_asked) > opens_within)) pogue_menu_asked = 0;
++    keep = PogueMenuOpen() || pogue_menu_pause || pogue_menu_asked;
++    if (keep && !pogue_input_kept) {
++        pogue_input_kept = true;
++        MAPPER_HoldBackSticks(true);
++        MAPPER_ReleaseAllKeys();
++        GFX_LosingFocus();
++        touchscreen_finger_lock = no_finger_id;
++        touchscreen_touch_lock = no_touch_id;
++        for (uint8_t i = 0; i < 3; i++)
++            if (Mouse_GetButtonState() & (1u << i)) Mouse_ButtonReleased(i);
++        return;
++    }
++    if (keep || (!pogue_input_kept && !pogue_any_key_kept)) return;
++    if (pogue_input_kept) SDL_PumpEvents();
++    if (&SDL_PogueEmbedKeysHeld != NULL) SDL_PogueEmbedKeysHeld(held);
++    pogue_any_key_kept = false;
++    for (int i = 0; i < SDL_NUM_SCANCODES; i++) {
++        /* let go: until the next time, when what was still on its way from the keyboard (a repeat of the key) was read */
++        if (held[i] && (pogue_input_kept || pogue_keys_kept[i])) pogue_keys_kept[i] = 2;
++        else if (pogue_keys_kept[i]) pogue_keys_kept[i]--;
++        if (pogue_keys_kept[i]) pogue_any_key_kept = true;
++    }
++    if (pogue_input_kept) {
++        pogue_input_kept = false;
++        /* what is still to be read came while the menu was open */
++        SDL_FlushEvents(SDL_KEYDOWN, SDL_TEXTINPUT);
++        SDL_FlushEvents(SDL_MOUSEMOTION, SDL_MOUSEWHEEL);
++        SDL_FlushEvents(SDL_JOYAXISMOTION, SDL_JOYBUTTONUP);
++        SDL_FlushEvents(SDL_FINGERDOWN, SDL_FINGERMOTION);
++        pogue_buttons_kept = SDL_GetGlobalMouseState(NULL, NULL);
++        MAPPER_HoldBackSticks(false);
++    }
++}
++
++/* whether the event is the menu's, and not for the game */
++static bool PogueInputKept(const SDL_Event &event) {
++    const int key = event.key.keysym.scancode;
++
++    switch (event.type) {
++        case SDL_KEYDOWN:
++            if (key < 0 || key >= SDL_NUM_SCANCODES) return pogue_input_kept;
++            if (pogue_keys_kept[key]) return true;
++            if (!pogue_input_kept && event.key.keysym.sym == SDLK_ESCAPE && (event.key.keysym.mod & KMOD_SHIFT) && PogueHasMenu()) {
++                pogue_menu_asked = SDL_GetTicks() | 1;
++                /* the menu doesn't see the keys while the mouse is held (the keyboard is held with it): the mouse is let go,
++                   and winevdm asked to open the menu */
++                if (sdl.mouse.locked && &SDL_PogueEmbedRequest != NULL) {
++                    GFX_CaptureMouse(false);
++                    SDL_PogueEmbedRequest("menu");
++                }
++                PogueInputUpdate();
++            }
++            if (pogue_input_kept) {
++                pogue_keys_kept[key] = 2;
++                pogue_any_key_kept = true;
++            }
++            return pogue_input_kept;
++        case SDL_KEYUP:
++            return pogue_input_kept || (key >= 0 && key < SDL_NUM_SCANCODES && pogue_keys_kept[key]);
++        case SDL_MOUSEBUTTONDOWN:
++            pogue_buttons_kept &= ~SDL_BUTTON(event.button.button);
++            if (pogue_input_kept) pogue_buttons_kept |= SDL_BUTTON(event.button.button);
++            return pogue_input_kept;
++        case SDL_MOUSEBUTTONUP:
++            if (!(pogue_buttons_kept & SDL_BUTTON(event.button.button))) return pogue_input_kept;
++            pogue_buttons_kept &= ~SDL_BUTTON(event.button.button);
++            return true;
++        case SDL_TEXTINPUT: case SDL_TEXTEDITING:
++        case SDL_MOUSEMOTION: case SDL_MOUSEWHEEL:
++        case SDL_FINGERDOWN: case SDL_FINGERUP: case SDL_FINGERMOTION:
++        case SDL_JOYAXISMOTION: case SDL_JOYBALLMOTION: case SDL_JOYHATMOTION: case SDL_JOYBUTTONDOWN: case SDL_JOYBUTTONUP:
++            return pogue_input_kept;
++    }
++    return false;
++}
++
+ /* wine-pogue: while paused, SDL doesn't read the controllers by itself: with one connected its waiting for an event is
+    looking for one every millisecond. PauseWaitEvent reads them instead, each time it is called. */
+ struct PauseControllers {
+@@ -6382,6 +6483,7 @@
+     CheckMapperKeyboardLayout();
+ #if defined(C_SDL2) /* SDL 2.x---------------------------------- */
+     /* wine-pogue: the in-game menu opened: pause the game, quiet (once; the pause loop runs from a PIC event) */
++    PogueInputUpdate();
+     if (PogueStatePending() && !is_paused) PogueStateRun();
+     if (!is_paused && !PogueMenuOpen()) PogueTypeNext();
+     if (!is_paused && !PogueMenuOpen()) PogueKeysNext();
+@@ -6453,6 +6555,9 @@
+ 
+     POGUE_SteamPoll();
+     while (SDL_PollEvent(&event)) {
++#if defined(C_SDL2)
++        if (PogueInputKept(event)) continue;
++#endif
+         if (POGUE_SteamFilter(&event)) continue;
+ #if defined(C_SDL2)
+         /* SDL2 hack: There seems to be a problem where calling the SetWindowSize function,
+@@ -6814,13 +6919,6 @@
+         case SDL_KEYDOWN:
+         case SDL_KEYUP:
+             if (sdl.desktop.type == SCREEN_GAMELINK) break;
+-            /* wine-pogue: Shift+Esc opens the in-game menu, which doesn't see the keys while the mouse is held (the
+-               keyboard is held with it): the mouse is let go, and winevdm asked to open the menu */
+-            if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE && (event.key.keysym.mod & KMOD_SHIFT) &&
+-                sdl.mouse.locked && &SDL_PogueEmbedRequest != NULL && SDL_getenv("SDL_POGUE_EMBED_WINDOW")) {
+-                GFX_CaptureMouse(false);
+-                SDL_PogueEmbedRequest("menu");
+-            }
+ #if defined (WIN32) || defined(MACOSX) || defined(C_SDL2)
+             if (event.key.keysym.sym==SDLK_LALT) sdl.laltstate = event.key.type;
+             if (event.key.keysym.sym==SDLK_RALT) sdl.raltstate = event.key.type;
+--- a/src/gui/sdl_mapper.cpp
++++ b/src/gui/sdl_mapper.cpp
+@@ -197,6 +197,9 @@
+ 
+ /* wine-pogue: set while a controller's buttons, sticks and hats activate their bindings (ActivateJoystickBoundEvents) */
+ static bool                                     mapper_stick_binds = false;
++/* wine-pogue: the in-game menu has the controllers (MAPPER_HoldBackSticks), and how often it had them so far */
++static bool                                     mapper_sticks_kept = false;
++static unsigned int                             mapper_sticks_kept_times = 0;
+ 
+ std::map<std::string,std::string>               pending_string_binds;
+ 
+@@ -2088,7 +2091,7 @@
+     bool view_down = false, view_used = false, view_dir[4];
+     Uint32 view_tap_until = 0;
+ 
+-    void view_keys_filter(bool *pressed) {
++    void view_keys_filter(bool *pressed, const Uint8 *hats_now) {
+         static const SDL_GameControllerButton dirs[4] = { SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_RIGHT,
+                                                           SDL_CONTROLLER_BUTTON_DPAD_DOWN, SDL_CONTROLLER_BUTTON_DPAD_LEFT };
+         static const KBD_KEYS keys[4] = { KBD_1, KBD_2, KBD_3, KBD_4 };
+@@ -2126,7 +2129,7 @@
+         }
+         for (int d = 0; d < 4; d++) {
+             bool on = view_dpad_button[d] >= 0 ? pressed[view_dpad_button[d]] :
+-                      view_dpad_hat[d] >= 0 && (SDL_JoystickGetHat(sdl_joystick, view_dpad_hat[d]) & view_dpad_mask[d]);
++                      view_dpad_hat[d] >= 0 && (hats_now[view_dpad_hat[d]] & view_dpad_mask[d]);
+             if (on && v && !view_dir[d]) {
+                 view_dir[d] = true;
+                 view_used = true;
+@@ -2149,6 +2152,10 @@
+         if (!pressed[view_button]) view_tap_until = 0;
+     }
+ 
++    bool kept_buttons[MAXBUTTON] = {};
++    Uint8 kept_hats[MAXHAT] = {};
++    unsigned int kept_time = 0;
++
+     void ActivateJoystickBoundEvents() {
+         if (GCC_UNLIKELY(sdl_joystick==NULL)) return;
+ 
+@@ -2164,9 +2171,29 @@
+             if (SDL_JoystickGetButton(sdl_joystick,(int)i))
+                 button_pressed[i % button_wrap]=true;
+         }
++        /* wine-pogue: nothing is pressed while the in-game menu has the controllers, and what is held when it closes
++           isn't until it is let go */
++        Uint8 hat_state[16] = {};
++        for (i=0; i<hats; i++) hat_state[i]=SDL_JoystickGetHat(sdl_joystick,(int)i);
++        if (kept_time!=mapper_sticks_kept_times) {
++            for (i=0; i<MAXBUTTON; i++) kept_buttons[i]=true;
++            for (i=0; i<MAXHAT; i++) kept_hats[i]=SDL_HAT_UP|SDL_HAT_RIGHT|SDL_HAT_DOWN|SDL_HAT_LEFT;
++            if (!mapper_sticks_kept) kept_time=mapper_sticks_kept_times;
++#if defined(C_SDL2)
++            view_used=true;
++#endif
++        }
++        for (i=0; i<MAXBUTTON; i++) {
++            if (!button_pressed[i] && !mapper_sticks_kept) kept_buttons[i]=false;
++            if (kept_buttons[i]) button_pressed[i]=false;
++        }
++        for (i=0; i<hats; i++) {
++            if (!mapper_sticks_kept) kept_hats[i]&=hat_state[i];
++            hat_state[i]&=(Uint8)~kept_hats[i];
++        }
+ #if defined(C_SDL2)
+         quit_hold_filter(button_pressed);
+-        view_keys_filter(button_pressed);
++        view_keys_filter(button_pressed, hat_state);
+ #endif
+         for (i=0; i<button_wrap; i++) {
+             /* wine-pogue: only a button the emulated joystick has stands down while the game reads it: the others
+@@ -2188,7 +2215,7 @@
+                fighter choice reads only its buttons), and only an axis the emulated joystick has (not the Deck's
+                triggers) */
+             mapper_stick_binds = i < (Bitu)emulated_axes;
+-            Sint16 caxis_pos=SDL_JoystickGetAxis(sdl_joystick,i1);
++            Sint16 caxis_pos=mapper_sticks_kept ? 0 : SDL_JoystickGetAxis(sdl_joystick,i1);
+             /* activate bindings for joystick position */
+             if (caxis_pos>1) {
+                 if (old_neg_axis_state[i]) {
+@@ -2224,7 +2251,7 @@
+         mapper_stick_binds = false;
+ 
+         for (i=0; i<hats; i++) {
+-            Uint8 chat_state=SDL_JoystickGetHat(sdl_joystick,(int)i);
++            Uint8 chat_state=hat_state[i];
+ #if defined(C_SDL2)
+             if (i < 16) chat_state &= (Uint8)~view_hat_hidden[i];
+ #endif
+@@ -5506,6 +5533,12 @@
+ }
+ #endif
+ 
++/* wine-pogue: the in-game menu has the controllers, or has closed */
++void MAPPER_HoldBackSticks(bool hold) {
++    if (hold && !mapper_sticks_kept) mapper_sticks_kept_times++;
++    mapper_sticks_kept = hold;
++}
++
+ void MAPPER_LosingFocus(void) {
+     for (CEventVector_it evit=events.begin();evit!=events.end();++evit) {
+         if(*evit != caps_lock_event && *evit != num_lock_event)
+--- a/vs/sdl2/src/video/x11/SDL_x11window.c
++++ b/vs/sdl2/src/video/x11/SDL_x11window.c
+@@ -440,6 +440,26 @@
+     return pogue_embed_window;
+ }
+ 
++/* wine-pogue: the keys held down on the keyboard, also those pressed in another program's window (the in-game menu's): held
++ * is SDL_NUM_SCANCODES long, and all 0 to begin with */
++void SDL_PogueEmbedKeysHeld(Uint8 *held)
++{
++    const SDL_VideoData *videodata;
++    char keys[32];
++    int keycode;
++
++    if (!pogue_embed_window || !pogue_embed_window->driverdata) {
++        return;
++    }
++    videodata = ((SDL_WindowData *)pogue_embed_window->driverdata)->videodata;
++    X11_XQueryKeymap(videodata->display, keys);
++    for (keycode = 0; keycode < SDL_arraysize(videodata->key_layout); ++keycode) {
++        if (keys[keycode / 8] & (1 << (keycode % 8))) {
++            held[videodata->key_layout[keycode]] = 1;
++        }
++    }
++}
++
+ /* reads the rect file: 1 for a rect, 2 for quit, 0 for nothing */
+ /* wine-pogue: the in-game menu is open over the game (a "pause" line in the rect file): DOSBox-X pauses it */
+ int SDL_PogueEmbedPaused = 0;
