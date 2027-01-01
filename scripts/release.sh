@@ -15,6 +15,9 @@ version=$(sed -n 's/^dosbox=\([^ ]*\) .*/\1/p' scripts/build.sh)
 upstream/pogue-overlay/update/release_deltas.py --check || exit 1
 scripts/prepare.sh
 scripts/build.sh $arches
+# for resolving crash reports later
+scripts/keep-unstripped.sh "$tag" build/obj/dosbox-x/tree/src/dosbox-x=bin/dosbox-x=dist/x86_64/dosbox-x/bin/dosbox-x \
+    ${arm64:+build/arm64/obj/dosbox-x/tree/src/dosbox-x=aarch64/bin/dosbox-x=dist/aarch64/dosbox-x/bin/dosbox-x}
 tests/run.sh $arches
 work=$(mktemp -d "$PWD/build/release.XXXXXX")
 trap 'rm -rf "${work:?}"' EXIT
