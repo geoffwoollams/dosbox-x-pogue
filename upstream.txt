@@ -132,7 +132,7 @@ keyb_lay https://gitlab.com/FreeDOS/base/keyb_lay.git 245294d7a118b03aeae1ddbfd8
     !/DOC/KEYB/LAYOUTS/COPYING.TXT
     !/DOC/KEYB/LAYOUTS/README.TXT
 # Its parts controllers/ (which game a controller is for, of the games that are open), which SDL2 is built with, and update/
-pogue-overlay https://github.com/geoffwoollams/pogue-overlay.git fa2ea1475fd0c2ad8bf660bef98cf1de0ea203fc
+pogue-overlay https://github.com/geoffwoollams/pogue-overlay.git f0bceefba782b1bfe6610dced797648d5f56d880
     /*
     !/NOTICE
     !/COPYING
