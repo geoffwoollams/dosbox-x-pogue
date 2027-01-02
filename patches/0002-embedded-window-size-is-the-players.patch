@@ -6,10 +6,9 @@ window (0001) the window's size is always winevdm's: a video mode change asks fo
 the picture is to fill it, as when the player resizes a window.
 
 diff --git a/src/gui/sdlmain.cpp b/src/gui/sdlmain.cpp
-index bbe1db7..89e8d8a 100644
 --- a/src/gui/sdlmain.cpp
 +++ b/src/gui/sdlmain.cpp
-@@ -4568,6 +4568,12 @@ bool GFX_MustActOnResize() {
+@@ -4568,6 +4568,12 @@
  }
  
  #if defined(C_SDL2)
@@ -22,16 +21,15 @@ index bbe1db7..89e8d8a 100644
  void GFX_HandleVideoResize(int width, int height) {
  
      /* don't act if 3Dfx OpenGL emulation is active */
-@@ -4593,7 +4599,7 @@ void GFX_HandleVideoResize(int width, int height) {
+@@ -4598,14 +4604,14 @@
  
      /* assume the resize comes from user preference UNLESS the window
-      * is fullscreen or maximized */
+      * is fullscreen or maximized (or is just now being un-maximized) */
 -    if (!menu.maxwindow && !sdl.desktop.fullscreen && !sdl.init_ignore && NonUserResizeCounter == 0 && !window_was_maximized) {
 +    if (PogueEmbedded() || (!menu.maxwindow && !sdl.desktop.fullscreen && !sdl.init_ignore && NonUserResizeCounter == 0 && !window_was_maximized)) {
-         UpdateWindowDimensions();
          UpdateWindowDimensions((unsigned int)width, (unsigned int)height);
  
-@@ -4601,7 +4607,7 @@ void GFX_HandleVideoResize(int width, int height) {
+         /* if the dimensions actually changed from our surface dimensions, then
             assume it's the user's input. Linux/X11 is good at doing this anyway,
             but the Windows SDL 1.x support will return us a resize event for the
             window size change resulting from SDL mode set. */

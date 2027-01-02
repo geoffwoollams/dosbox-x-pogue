@@ -2,7 +2,7 @@
 # the commit. Under each is what was left out of it, in .gitignore's way of writing: what isn't built, and what isn't free.
 # .git* is left out of all of them, as those files would steer this repository's git.
 # scripts/update-source.sh writes the folder from this file, and the commits here.
-dosbox-x https://github.com/joncampbell123/dosbox-x.git 9a9f97e98453ffc8fa5f270ad6a30b57c6f0a4fc
+dosbox-x https://github.com/joncampbell123/dosbox-x.git 3ff584a206431d27707c5bda2c685d28307e9e9c
     # notes, tests, reference documents, ROMs, pictures, and what builds it for other systems
     /*
     !/AUTHORS

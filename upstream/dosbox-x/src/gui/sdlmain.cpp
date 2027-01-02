@@ -1862,8 +1862,6 @@ SDL_Window* GFX_SetSDLWindowMode(uint16_t width, uint16_t height, SCREEN_TYPES s
 
         lastType = screenType;
         if (sdl.window) {
-            const uint32_t fs_flags =
-                SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP;
             saved_flags = SDL_GetWindowFlags(sdl.window);
             if(!(saved_flags & SDL_WINDOW_FULLSCREEN)) {
                 SDL_GetWindowPosition(sdl.window, &saved_x, &saved_y);
@@ -3031,7 +3029,7 @@ void GFX_SwitchFullScreen(void)
     if (!sdl.desktop.fullscreen) {/*is GOING fullscreen*/
         UpdateWindowDimensions();
 
-        if (screen_size_info.screen_dimensions_pixels.width != 0 && screen_size_info.screen_dimensions_pixels.height != 0) {
+        if (screen_size_info.screen_dimensions_pixels.width > 0 && screen_size_info.screen_dimensions_pixels.height > 0) {
             if (sdl.desktop.full.width_auto)
                 sdl.desktop.full.width = (unsigned int)screen_size_info.screen_dimensions_pixels.width;
             if (sdl.desktop.full.height_auto)
@@ -3380,7 +3378,9 @@ void GFX_EndUpdate(const uint16_t *changedLines) {
     }
 #endif
 
+#if (defined(MACOSX) && defined(C_SDL2) && C_METAL) || (C_DIRECT3D && defined(C_SDL2))
 switch_type:
+#endif
     switch (sdl.desktop.type)
     {
         case SCREEN_SURFACE:
@@ -4573,7 +4573,7 @@ void GFX_HandleVideoResize(int width, int height) {
     /* don't act if 3Dfx OpenGL emulation is active */
     if (Voodoo_OGL_Active()) {
 #if C_OPENGL
-        if (new_width == width && new_height == height) return;
+        if (new_width == static_cast<UINT32>(width) && new_height == static_cast<UINT32>(height)) return;
         new_width = width;
         new_height = height;
         voodoo_ogl_update_dimensions();
@@ -4591,10 +4591,14 @@ void GFX_HandleVideoResize(int width, int height) {
         sdl.desktop.full.height = height;
     }
 
+    /* Read the maximized state BEFORE deciding whether this size is the user's choice.
+     * Otherwise the size of a just-maximized window is remembered as the preferred
+     * window size, and restoring the window can't get back to the original size. */
+    UpdateWindowDimensions();
+
     /* assume the resize comes from user preference UNLESS the window
-     * is fullscreen or maximized */
+     * is fullscreen or maximized (or is just now being un-maximized) */
     if (!menu.maxwindow && !sdl.desktop.fullscreen && !sdl.init_ignore && NonUserResizeCounter == 0 && !window_was_maximized) {
-        UpdateWindowDimensions();
         UpdateWindowDimensions((unsigned int)width, (unsigned int)height);
 
         /* if the dimensions actually changed from our surface dimensions, then
@@ -4606,16 +4610,9 @@ void GFX_HandleVideoResize(int width, int height) {
             userResizeWindowHeight = (unsigned int)height;
         }
     }
-    else {
-        UpdateWindowDimensions();
-        if (window_was_maximized && !menu.maxwindow) {
-            userResizeWindowWidth = currentWindowWidth==sdl.surface->w?0:(unsigned int)currentWindowWidth;
-            userResizeWindowHeight = currentWindowHeight==sdl.surface->h?0:(unsigned int)currentWindowHeight;
-        }
-    }
 
     /* TODO: Only if FULLSCREEN_DESKTOP */
-    if (screen_size_info.screen_dimensions_pixels.width != 0 && screen_size_info.screen_dimensions_pixels.height != 0) {
+    if (screen_size_info.screen_dimensions_pixels.width > 0 && screen_size_info.screen_dimensions_pixels.height > 0) {
         sdl.desktop.full.width = (uint16_t)screen_size_info.screen_dimensions_pixels.width;
         sdl.desktop.full.height = (uint16_t)screen_size_info.screen_dimensions_pixels.height;
     }
@@ -6096,6 +6093,9 @@ void GFX_Events() {
 #endif
                 continue;
             case SDL_WINDOWEVENT_RESTORED:
+                /* The window is no longer maximized. Learn that before redrawing, or the redraw
+                 * asks for the old maximized size and overrides the size being restored. */
+                UpdateWindowDimensions();
                 GFX_ResetScreen();
                 eatRestoredWindow = true;
                 continue;
@@ -7828,14 +7828,18 @@ bool DOSBOX_parse_argv() {
         size_t argpos = std::string::npos;
         size_t p = 0;
         while((p = tmp.find('.', p)) != std::string::npos) {
-            size_t end = p + 4;
-            if((end == tmp.size() || tmp[end] == ' ') &&
-                (!strcasecmp(tmp.substr(p, 4).c_str(), ".bat") ||
-                    !strcasecmp(tmp.substr(p, 4).c_str(), ".exe") ||
-                    !strcasecmp(tmp.substr(p, 4).c_str(), ".com"))) {
-                argpos = end;
+            if(tmp.size() - p >= 4) {
+                size_t end = p + 4;
+                if((end == tmp.size() || tmp[end] == ' ') &&
+                    (!strcasecmp(tmp.substr(p, 4).c_str(), ".bat") ||
+                        !strcasecmp(tmp.substr(p, 4).c_str(), ".exe") ||
+                        !strcasecmp(tmp.substr(p, 4).c_str(), ".com"))) {
+                    argpos = end;
+                }
+                p = end;
             }
-            p = end;
+            else
+                break;
         }
         if(argpos != std::string::npos && argpos < tmp.size()) {
             args = tmp.substr(argpos);
@@ -8728,7 +8732,11 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
     configfile = "";
     exepath = GetDOSBoxXPath();
     std::string config_path = Cross::GetPlatformConfigDir();
+#if defined(LINUX)
+    std::string workdiropt = "noprompt";
+#else
     std::string workdiropt = "default";
+#endif
     std::string workdirdef = "";
     std::string res_path = Cross::GetPlatformResDir();
     std::string tmp = Cross::GetPlatformConfigName();
@@ -8866,6 +8874,32 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
         *  isatty() returns true even though STDIN/STDOUT/STDERR do not exist even if run from the command prompt. */
         if (control->opt_promptfolder < 0)
             control->opt_promptfolder = !default_config ? 1 : 0;
+#elif defined(LINUX)
+	/*
+         * Linux desktop applications should not require the user to select
+         * a working directory on startup.
+         *
+         * Preserve explicitly requested folder prompting, but don't prompt
+         * merely because the working directory option is "default", stdin
+         * is not a terminal, or the current directory is "/".
+         *
+         * Use the user's home directory when the inherited working directory
+         * is unavailable or is the filesystem root.
+         */
+        std::unique_ptr<char[]> cwd(new char[PATH_MAX]);
+
+        if (getcwd(cwd.get(), PATH_MAX) == nullptr ||
+            !strcmp(cwd.get(), "/")) {
+            const char *home = getenv("HOME");
+
+            if (home != nullptr && home[0] != '\0')
+                (void)chdir(home);
+        }
+
+        if (control->opt_promptfolder < 0)
+            control->opt_promptfolder =
+                (workdiropt == "autoprompt") ? 1 : 0;
+
 #else
         std::unique_ptr<char[]> cwd(new char[PATH_MAX]);
         if (control->opt_promptfolder < 0 && getcwd(cwd.get(), PATH_MAX) != nullptr)
@@ -9557,7 +9591,8 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
             const char* env_driver = getenv("SDL_VIDEODRIVER");
             if(!env_driver || !*env_driver) {
 #if defined(LINUX)
-                putenv("SDL_VIDEODRIVER=x11"); // default to x11 (xwayland) on Linux
+                static char default_sdl_videodriver[] = "SDL_VIDEODRIVER=x11";
+                putenv(default_sdl_videodriver); // default to x11 (xwayland) on Linux
 #elif defined(WIN32)
                 /* hack: Encourage SDL to use windib if not otherwise specified */
 #if defined(C_SDL2)

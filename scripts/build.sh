@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 [ $# -gt 0 ] || set -- x86_64 aarch64
 for arch; do [[ $arch =~ ^(x86_64|aarch64)$ ]] || { echo "no such architecture: $arch" >&2; exit 2; }; done
 die() { echo "$*" >&2; exit 1; }
-dosbox=2026.12.01 fluidsynth=2.6.4 soundfont=2.0.3
+dosbox=2027.01.01 fluidsynth=2.6.4 soundfont=2.0.3
 grep -q "\"$dosbox\"" upstream/dosbox-x/vs/config_package.h || die "upstream/dosbox-x isn't $dosbox"
 # what has to go with the build
 for text in DOS32A Neko-Project-II; do
